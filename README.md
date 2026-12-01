@@ -153,14 +153,29 @@ There is no npm release yet. Install from the repository, pinned to a commit:
 | Bun             | `bun add git+https://github.com/graphile-contrib/pg-operation-errors.git#<commit>`                                        |
 
 The repository holds no build output. The package compiles itself during the
-install: npm, pnpm, Yarn 1 and Bun run its `prepare` script, Yarn 2+ runs its
-`prepack` script. Package managers that run dependency scripts only for an
-allowlist need the package on it:
+install: npm, Yarn 1 and Bun run its `prepare` script; Yarn 2+ runs its
+`prepack` script; pnpm packs it with the package manager the repository
+declares (Yarn), which runs `prepack`. Package managers that run the scripts of
+a dependency only when allowed need the package allowed:
 
-- pnpm: `pnpm.onlyBuiltDependencies` (or answer `pnpm approve-builds`);
-- Bun: `trustedDependencies` in your `package.json`;
-- Yarn 2+ with `enableScripts: false` or an `approvedGitRepositories` list: the
-  repository URL in `approvedGitRepositories`.
+- pnpm 10+: an `allowBuilds` entry in `pnpm-workspace.yaml`, keyed by the
+  package and its resolved tarball, as the install error prints it:
+
+  ```yaml
+  allowBuilds:
+    '@graphile-contrib/pg-operation-errors@https://codeload.github.com/graphile-contrib/pg-operation-errors/tar.gz/<commit>': true
+  ```
+
+- Bun: `"trustedDependencies": ["@graphile-contrib/pg-operation-errors"]` in
+  your `package.json` (or `bun pm trust @graphile-contrib/pg-operation-errors`
+  after the install);
+- Yarn 4, whose recent releases fetch only the git repositories listed in
+  `approvedGitRepositories`: the repository in that list (this command replaces
+  the list; add to it if you have one):
+
+  ```sh
+  yarn config set --json approvedGitRepositories '["https://github.com/graphile-contrib/pg-operation-errors.git"]'
+  ```
 
 The install-time build skips type-checking, so a duplicated `graphql` or
 PostGraphile package in your tree does not break it; this repository's CI
