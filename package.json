@@ -1,0 +1,65 @@
+{
+  "name": "@graphile-contrib/pg-operation-errors",
+  "version": "0.1.0",
+  "description": "Publish the business refusals a PostGraphile function-backed mutation may raise as members of its result union.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepare": "tsc -p tsconfig.json",
+    "prepack": "tsc -p tsconfig.json",
+    "lint:fix": "prettier --ignore-path .prettierignore --write '**/*.{js,jsx,ts,tsx,graphql,md,json}'",
+    "prettier:check": "prettier --ignore-path .prettierignore --check '**/*.{js,jsx,ts,tsx,graphql,md,json}'",
+    "test": "node --experimental-strip-types --test __tests__/analyze.test.ts",
+    "test:lab": "node --experimental-strip-types --test __tests__/OperationErrorsPlugin.lab.test.ts"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/graphile-contrib/pg-operation-errors.git"
+  },
+  "homepage": "https://github.com/graphile-contrib/pg-operation-errors",
+  "bugs": {
+    "url": "https://github.com/graphile-contrib/pg-operation-errors/issues"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "libpg-query": "^18.2.2"
+  },
+  "peerDependencies": {
+    "@dataplan/pg": "^1.1.2",
+    "grafast": "^1.1.4",
+    "graphile-build": "^5.1.1",
+    "graphile-build-pg": "^5.1.5",
+    "graphile-config": "^1.1.1",
+    "graphql": "^16.13.1",
+    "postgraphile": "^5.1.5"
+  },
+  "devDependencies": {
+    "@dataplan/pg": "1.1.2",
+    "@tsconfig/node-ts": "^23.6.4",
+    "@tsconfig/node22": "^22.0.6",
+    "@types/node": "^22.10.2",
+    "@types/pg": "^8.23.1",
+    "grafast": "1.1.4",
+    "graphile-build": "5.1.1",
+    "graphile-build-pg": "5.1.5",
+    "graphile-config": "1.1.2",
+    "graphql": "16.13.1",
+    "pg": "8.16.3",
+    "postgraphile": "5.1.5",
+    "prettier": "^3.9.6",
+    "tamedevil": "0.1.1",
+    "typescript": "^5.5.4"
+  },
+  "prettier": {
+    "singleQuote": true,
+    "semi": false,
+    "trailingComma": "none",
+    "printWidth": 100
+  },
+  "packageManager": "yarn@4.18.0"
+}
