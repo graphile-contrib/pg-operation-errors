@@ -136,6 +136,11 @@ const OperationOutcomeStep = EXPORTABLE(
         ;(this as unknown as { __trappableFlags: number }).__trappableFlags = FAILED_OR_NULL
         this.addDependency({ step: $payload, acceptFlags: FAILED_OR_NULL })
         detached(this)
+        // The layers planned after the answer wait on the layer's latest side
+        // effect and are dropped when it failed. The answer takes the failed
+        // write's place there, as grafast's own `trap()` does, so a refusal's
+        // type is entered and the payload is still read after the write.
+        this.hasSideEffects = true
       }
       execute(details: ExecutionDetails): readonly unknown[] {
         const settled = details.values[0]!

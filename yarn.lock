@@ -5,7 +5,7 @@ __metadata:
   version: 10
   cacheKey: 10
 
-"@dataplan/json@npm:^1.0.1, @dataplan/json@npm:^1.0.2":
+"@dataplan/json@npm:^1.0.2":
   version: 1.0.2
   resolution: "@dataplan/json@npm:1.0.2"
   dependencies:
@@ -17,53 +17,24 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@dataplan/pg@npm:1.1.2":
-  version: 1.1.2
-  resolution: "@dataplan/pg@npm:1.1.2"
-  dependencies:
-    "@dataplan/json": "npm:^1.0.1"
-    "@graphile/lru": "npm:^5.0.0"
-    "@types/node": "npm:^22.19.1"
-    chalk: "npm:^4.1.2"
-    debug: "npm:^4.4.3"
-    eventemitter3: "npm:^5.0.1"
-    grafast: "npm:^1.1.3"
-    pg-sql2: "npm:^5.0.1"
-    postgres-array: "npm:~3.0.4"
-    postgres-range: "npm:^1.1.4"
-    tslib: "npm:^2.8.1"
-  peerDependencies:
-    "@dataplan/json": ^1.0.1
-    grafast: ^1.1.3
-    graphile-config: ^1.0.0-rc.5
-    graphql: ^16.9.0
-    pg: ^8.7.1
-    pg-sql2: ^5.0.1
-  peerDependenciesMeta:
-    pg:
-      optional: true
-  checksum: 10/76cdaa74243ad495f6f8d50e8a0ce706ae182de625c86fd08313829c37c49995316640fa363f4e8ec7ed89755be7409a367c050cc5329aaa550aab54859fa22f
-  languageName: node
-  linkType: hard
-
-"@dataplan/pg@npm:^1.1.2":
-  version: 1.2.1
-  resolution: "@dataplan/pg@npm:1.2.1"
+"@dataplan/pg@npm:1.3.0, @dataplan/pg@npm:^1.3.0":
+  version: 1.3.0
+  resolution: "@dataplan/pg@npm:1.3.0"
   dependencies:
     "@dataplan/json": "npm:^1.0.2"
-    "@graphile/lru": "npm:^5.0.1"
-    "@types/node": "npm:^22.19.1"
+    "@graphile/lru": "npm:^5.0.2"
+    "@types/node": "npm:22.x || 24.x || 26.x"
     chalk: "npm:^4.1.2"
     debug: "npm:^4.4.3"
     eventemitter3: "npm:^5.0.1"
-    grafast: "npm:^1.2.0"
+    grafast: "npm:^1.3.0"
     pg-sql2: "npm:^5.0.2"
     postgres-array: "npm:~3.0.4"
     postgres-range: "npm:^1.1.4"
     tslib: "npm:^2.8.1"
   peerDependencies:
     "@dataplan/json": ^1.0.2
-    grafast: ^1.2.0
+    grafast: ^1.3.0
     graphile-config: ^1.0.0-rc.5
     graphql: ^16.9.0
     pg: ^8.7.1
@@ -71,7 +42,7 @@ __metadata:
   peerDependenciesMeta:
     pg:
       optional: true
-  checksum: 10/78d46f296a64d124acc5c9b763c8c572f97c42d8edfad81858403db98d0cb0cb0de45324f09b87b62c526d508db32979a4377bc8da98afdc6004d399a8525bd9
+  checksum: 10/975fde8e82465775deca193f7a41eb42d67fcbf9dcdc846e47c2d468e80e4aaad7df413c30a8c448e0332648b1278edd9bbfafe0f9e0922f60649a87ff7ca322
   languageName: node
   linkType: hard
 
@@ -147,39 +118,48 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@graphile-contrib/pg-operation-errors@workspace:."
   dependencies:
-    "@dataplan/pg": "npm:1.1.2"
+    "@dataplan/pg": "npm:1.3.0"
     "@tsconfig/node-ts": "npm:^23.6.4"
     "@tsconfig/node22": "npm:^22.0.6"
     "@types/node": "npm:^22.10.2"
     "@types/pg": "npm:^8.23.1"
-    grafast: "npm:1.1.4"
-    graphile-build: "npm:5.1.1"
-    graphile-build-pg: "npm:5.1.5"
-    graphile-config: "npm:1.1.2"
+    grafast: "npm:1.3.0"
+    graphile-build: "npm:5.2.2"
+    graphile-build-pg: "npm:5.3.0"
+    graphile-config: "npm:1.1.3"
     graphql: "npm:16.13.1"
     libpg-query: "npm:^18.2.2"
     pg: "npm:8.16.3"
-    postgraphile: "npm:5.1.5"
+    postgraphile: "npm:5.3.0"
     prettier: "npm:^3.9.6"
-    tamedevil: "npm:0.1.1"
+    tamedevil: "npm:0.1.2"
     typescript: "npm:^5.8.0"
   peerDependencies:
-    "@dataplan/pg": ^1.1.2
-    grafast: ^1.1.4
-    graphile-build: ^5.1.1
-    graphile-build-pg: ^5.1.5
-    graphile-config: ^1.1.1
+    "@dataplan/pg": ^1.3.0
+    grafast: ^1.3.0
+    graphile-build: ^5.2.2
+    graphile-build-pg: ^5.3.0
+    graphile-config: ^1.1.3
     graphql: ^16.13.1
-    postgraphile: ^5.1.5
+    postgraphile: ^5.3.0
   languageName: unknown
   linkType: soft
 
-"@graphile/lru@npm:^5.0.0, @graphile/lru@npm:^5.0.1":
+"@graphile/lru@npm:^5.0.1":
   version: 5.0.1
   resolution: "@graphile/lru@npm:5.0.1"
   dependencies:
     tslib: "npm:^2.8.1"
   checksum: 10/74988d6b9ec02b6f15458e00d736054d45e29d540947518ae8cd6f9800aeb39413aa096fad1544b4cf20e51e842ae4c219f4db0ad77e6e9b32c1dd79b1f0a3fb
+  languageName: node
+  linkType: hard
+
+"@graphile/lru@npm:^5.0.2":
+  version: 5.0.2
+  resolution: "@graphile/lru@npm:5.0.2"
+  dependencies:
+    tslib: "npm:^2.8.1"
+  checksum: 10/4c70fc946b870ec8d9e1b8352b197f19b2b0c62ffbcb46fc41e820c4e06dc4c4c661423109dbf1ef64653afdd757b6bac6022f108587c7fde3e51c6be4d0b7d8
   languageName: node
   linkType: hard
 
@@ -962,7 +942,16 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/node@npm:^22.10.2, @types/node@npm:^22.19.1":
+"@types/node@npm:22.x || 24.x || 26.x":
+  version: 26.6.12
+  resolution: "@types/node@npm:26.6.12"
+  dependencies:
+    undici-types: "npm:~8.9.0"
+  checksum: 10/118a36a9f5d69ca8b2d4e7ced7ea3c79d283f6be064da4775235c7bc0917cb44257be1d4e75811da494a7434e52a7c687a0c1513b01ddd4197385e2ce1f40fe2
+  languageName: node
+  linkType: hard
+
+"@types/node@npm:^22.10.2":
   version: 22.20.5
   resolution: "@types/node@npm:22.20.5"
   dependencies:
@@ -1206,15 +1195,15 @@ __metadata:
   languageName: node
   linkType: hard
 
-"grafast@npm:1.1.4":
-  version: 1.1.4
-  resolution: "grafast@npm:1.1.4"
+"grafast@npm:1.3.0, grafast@npm:^1.3.0":
+  version: 1.3.0
+  resolution: "grafast@npm:1.3.0"
   dependencies:
-    "@graphile/lru": "npm:^5.0.0"
+    "@graphile/lru": "npm:^5.0.2"
     chalk: "npm:^4.1.2"
     debug: "npm:^4.4.3"
     eventemitter3: "npm:^5.0.1"
-    graphile-config: "npm:^1.1.1"
+    graphile-config: "npm:^1.1.3"
     graphql: "npm:^16.9.0"
     iterall: "npm:^1.3.0"
     tslib: "npm:^2.8.1"
@@ -1224,48 +1213,26 @@ __metadata:
   peerDependenciesMeta:
     "@envelop/core":
       optional: true
-  checksum: 10/21478de7b7b3dac17bf8d4c237f99b142a4b9593cd969d5cd2ac7a8f004101066ce32ebfb17d3829918cb50afee994e3d2bf4c823ad428851d34fc5638bda609
+  checksum: 10/a5c2e5861cc2fd6061815c24f50d4baf30a68af4b6c17ad83e49c44df748fe0c7e18910a3158f8b483577875ee7134ccaeef5a1b457d8343a7f1e86bf1bd3cd8
   languageName: node
   linkType: hard
 
-"grafast@npm:^1.1.3, grafast@npm:^1.2.0":
-  version: 1.2.1
-  resolution: "grafast@npm:1.2.1"
-  dependencies:
-    "@graphile/lru": "npm:^5.0.1"
-    chalk: "npm:^4.1.2"
-    debug: "npm:^4.4.3"
-    eventemitter3: "npm:^5.0.1"
-    graphile-config: "npm:^1.1.2"
-    graphql: "npm:^16.9.0"
-    iterall: "npm:^1.3.0"
-    tslib: "npm:^2.8.1"
-  peerDependencies:
-    "@envelop/core": ^5.0.0
-    graphql: ^16.9.0
-  peerDependenciesMeta:
-    "@envelop/core":
-      optional: true
-  checksum: 10/7b3473c07a9949238fa7eeee6061d592b908b3b168d0cff72c7d6df511ebbd0ef6bfcdd256085d8fe02e83abe3d387cbc27f9ba5a8d03cded7307c48a6e54375
-  languageName: node
-  linkType: hard
-
-"grafserv@npm:^1.0.2":
-  version: 1.0.3
-  resolution: "grafserv@npm:1.0.3"
+"grafserv@npm:^1.0.4":
+  version: 1.0.4
+  resolution: "grafserv@npm:1.0.4"
   dependencies:
     "@graphile/lru": "npm:^5.0.1"
     debug: "npm:^4.4.3"
     eventemitter3: "npm:^5.0.1"
-    graphile-config: "npm:^1.1.2"
+    graphile-config: "npm:^1.1.3"
     graphql-ws: "npm:^6.0.5"
-    ruru: "npm:^2.0.3"
+    ruru: "npm:^2.0.4"
     tslib: "npm:^2.8.1"
   peerDependencies:
     "@envelop/core": ^5.0.0
     "@whatwg-node/server": ^0.9.64
     grafast: ^1.0.0-rc.8
-    graphile-config: ^1.1.2
+    graphile-config: ^1.1.3
     graphql: ^16.9.0
     h3: ^1.13.0
     hono: ^4.6.15
@@ -1281,46 +1248,19 @@ __metadata:
       optional: true
     ws:
       optional: true
-  checksum: 10/16a4cd6f074bcfa7123293883cd9efc9d492629a5bba1e8bf2bd1297cd7b5217d8e3024ec7dbc7a1defd49cdcc6f98dc7336c8cc03edfd4edbd1a55ea1d92b99
+  checksum: 10/fcfc2eff6ea1d1f3514998ab8ea032e94fc493190ce1a691bb55969cbc6ed1af830d0575cd2d9a25ada7af860a1332588c29db3c55e9f3efa55ae82a031b8957
   languageName: node
   linkType: hard
 
-"graphile-build-pg@npm:5.1.5":
-  version: 5.1.5
-  resolution: "graphile-build-pg@npm:5.1.5"
+"graphile-build-pg@npm:5.3.0, graphile-build-pg@npm:^5.3.0":
+  version: 5.3.0
+  resolution: "graphile-build-pg@npm:5.3.0"
   dependencies:
-    "@types/node": "npm:^22.19.1"
+    "@types/node": "npm:22.x || 24.x || 26.x"
     debug: "npm:^4.4.3"
-    graphile-config: "npm:^1.1.1"
+    graphile-config: "npm:^1.1.3"
     jsonwebtoken: "npm:^9.0.2"
-    pg-introspection: "npm:^1.0.1"
-    pg-sql2: "npm:^5.0.1"
-    tslib: "npm:^2.8.1"
-  peerDependencies:
-    "@dataplan/pg": ^1.0.0-rc.7
-    grafast: ^1.0.0-rc.8
-    graphile-build: ^5.0.0-rc.5
-    graphile-config: ^1.0.0-rc.5
-    graphql: ^16.9.0
-    pg: ^8.7.1
-    pg-sql2: ^5.0.0-rc.4
-    tamedevil: ^0.1.0-rc.5
-  peerDependenciesMeta:
-    pg:
-      optional: true
-  checksum: 10/52297268751f148df829dd0fab96121a614bf96ce5059f79358108ef47ca4685a41572f4a89323ad36b8e30c02243be8417a7882d6191206a5a70a705e511ec5
-  languageName: node
-  linkType: hard
-
-"graphile-build-pg@npm:^5.1.4":
-  version: 5.2.1
-  resolution: "graphile-build-pg@npm:5.2.1"
-  dependencies:
-    "@types/node": "npm:^22.19.1"
-    debug: "npm:^4.4.3"
-    graphile-config: "npm:^1.1.2"
-    jsonwebtoken: "npm:^9.0.2"
-    pg-introspection: "npm:^1.0.2"
+    pg-introspection: "npm:^2.0.0"
     pg-sql2: "npm:^5.0.2"
     tslib: "npm:^2.8.1"
   peerDependencies:
@@ -1335,45 +1275,20 @@ __metadata:
   peerDependenciesMeta:
     pg:
       optional: true
-  checksum: 10/f5cd1db221f1617773315431f7a8fcd073e97280ed9d0e2ee7115170d36144ab1d72eefad7f10c34dc922e4db773a471b394e533e5629b7a87df2163a42f92a1
+  checksum: 10/2893a37c51c996883c8516c88a6f947b2e47a5978d1f47b6a9b6e3216adca2b62a530c4dd1308e61a957386fb8cf6190bc982981e0dc811085a6bbb8e15b2ae2
   languageName: node
   linkType: hard
 
-"graphile-build@npm:5.1.1":
-  version: 5.1.1
-  resolution: "graphile-build@npm:5.1.1"
+"graphile-build@npm:5.2.2, graphile-build@npm:^5.2.2":
+  version: 5.2.2
+  resolution: "graphile-build@npm:5.2.2"
   dependencies:
-    "@types/node": "npm:^22.19.1"
+    "@types/node": "npm:22.x || 24.x || 26.x"
     "@types/pluralize": "npm:^0.0.33"
     "@types/semver": "npm:^7.7.1"
     chalk: "npm:^4.1.2"
     debug: "npm:^4.4.3"
-    graphile-config: "npm:^1.1.0"
-    graphql: "npm:^16.9.0"
-    lodash: "npm:^4.18.1"
-    pluralize: "npm:^7.0.0"
-    semver: "npm:^7.7.3"
-    tamedevil: "npm:^0.1.1"
-    transliteration: "npm:^2.3.5"
-    tslib: "npm:^2.8.1"
-  peerDependencies:
-    grafast: ^1.0.0-rc.8
-    graphile-config: ^1.0.0-rc.5
-    graphql: ^16.9.0
-  checksum: 10/c9f6bb05184853cb0bc27e3ba16cf9f7143cd986d760eb537007f1191adcad71674b8350a6b85f4392ac3e1253f3cab2fbece56d246267efd1e9d98a634e0817
-  languageName: node
-  linkType: hard
-
-"graphile-build@npm:^5.1.1":
-  version: 5.2.0
-  resolution: "graphile-build@npm:5.2.0"
-  dependencies:
-    "@types/node": "npm:^22.19.1"
-    "@types/pluralize": "npm:^0.0.33"
-    "@types/semver": "npm:^7.7.1"
-    chalk: "npm:^4.1.2"
-    debug: "npm:^4.4.3"
-    graphile-config: "npm:^1.1.2"
+    graphile-config: "npm:^1.1.3"
     graphql: "npm:^16.9.0"
     lodash: "npm:^4.18.1"
     pluralize: "npm:^7.0.0"
@@ -1385,13 +1300,13 @@ __metadata:
     grafast: ^1.0.0-rc.8
     graphile-config: ^1.0.0-rc.5
     graphql: ^16.9.0
-  checksum: 10/6e30d75299934a4210a5bc71be190f34cdb184912bf25b9818b0657047dd674d7e42fd96b613b102177926f0d6b7a5760a6290a6a724bb18406b5b13e4ed2165
+  checksum: 10/3a0b408d271412e573c520917e2cd73b04e432d1461b9c0408d8b88ee36cb01dcc4ca973dc42d0c814e4b882392c3201e66bfdc7df43799eb532a7a32a0514e6
   languageName: node
   linkType: hard
 
-"graphile-config@npm:1.1.2, graphile-config@npm:^1.1.0, graphile-config@npm:^1.1.1, graphile-config@npm:^1.1.2":
-  version: 1.1.2
-  resolution: "graphile-config@npm:1.1.2"
+"graphile-config@npm:1.1.3, graphile-config@npm:^1.1.3":
+  version: 1.1.3
+  resolution: "graphile-config@npm:1.1.3"
   dependencies:
     chalk: "npm:^4.1.2"
     debug: "npm:^4.4.3"
@@ -1399,13 +1314,13 @@ __metadata:
     semver: "npm:^7.7.3"
     tslib: "npm:^2.8.1"
     yargs: "npm:^17.7.2"
-  checksum: 10/f11b852a0a1e29a2929b57ca1672e4375fb289fe00e497061af05c950a39ef42317181c5e196906c9bc7f3038e1b0b8f72cb8fd260e7fa480c98fd41978049ba
+  checksum: 10/f4749306f71e223acdd4eede5b1eea6cf981a0f2172fa566b3a2d7ac5b8ece0ef08d4e4d634a9219e71ebba0bca70abbafad5d88be08b2a8ae87775c48fb275c
   languageName: node
   linkType: hard
 
-"graphile-utils@npm:^5.0.3":
-  version: 5.1.0
-  resolution: "graphile-utils@npm:5.1.0"
+"graphile-utils@npm:^5.2.0":
+  version: 5.2.0
+  resolution: "graphile-utils@npm:5.2.0"
   dependencies:
     debug: "npm:^4.4.3"
     json5: "npm:^2.2.3"
@@ -1421,7 +1336,7 @@ __metadata:
   peerDependenciesMeta:
     graphile-build-pg:
       optional: true
-  checksum: 10/0fbfd4ca803b02a24fc90130e8ad06b47bca272a6639bef90f0dc3c4b7929a6b884e408d0843ce49dabbc8fcdc533f0a5955be6a67b3d0c88c8659376e8a592e
+  checksum: 10/f3dfbf0fecbb458893d947a1ba08288e4a9ae8e2885d1c970adc7820f53c8d0df93aa63780ca24b67c0e17199f177fe1b82e85c04cd404b049750d4f5d3c5e36
   languageName: node
   linkType: hard
 
@@ -1787,12 +1702,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"pg-introspection@npm:^1.0.1, pg-introspection@npm:^1.0.2":
-  version: 1.0.2
-  resolution: "pg-introspection@npm:1.0.2"
+"pg-introspection@npm:^2.0.0":
+  version: 2.0.0
+  resolution: "pg-introspection@npm:2.0.0"
   dependencies:
     tslib: "npm:^2.8.1"
-  checksum: 10/ab948c5bdd982f1effd3273c4a5d601249ed701168326b91cb7b5c722caf05d7be7bed86ad185c7b910edc596bfd8474ac85927d014c17ea9bcc7ae3d96b99d1
+  checksum: 10/3965f1894bf200ee432daaebe7affa8560908eb1e1f3b7ed3b04eab5028c2d3063a4fe6dbf35e5c213eb5f8e208aeeccbbf1584c99734b4bb12804ee80d9d362
   languageName: node
   linkType: hard
 
@@ -1812,7 +1727,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"pg-sql2@npm:^5.0.1, pg-sql2@npm:^5.0.2":
+"pg-sql2@npm:^5.0.2":
   version: 5.0.2
   resolution: "pg-sql2@npm:5.0.2"
   dependencies:
@@ -1902,49 +1817,49 @@ __metadata:
   languageName: node
   linkType: hard
 
-"postgraphile@npm:5.1.5":
-  version: 5.1.5
-  resolution: "postgraphile@npm:5.1.5"
+"postgraphile@npm:5.3.0":
+  version: 5.3.0
+  resolution: "postgraphile@npm:5.3.0"
   dependencies:
-    "@dataplan/json": "npm:^1.0.1"
-    "@dataplan/pg": "npm:^1.1.2"
-    "@graphile/lru": "npm:^5.0.0"
-    "@types/node": "npm:^22.19.1"
+    "@dataplan/json": "npm:^1.0.2"
+    "@dataplan/pg": "npm:^1.3.0"
+    "@graphile/lru": "npm:^5.0.2"
+    "@types/node": "npm:22.x || 24.x || 26.x"
     "@types/pg": "npm:^8.15.6"
     debug: "npm:^4.4.3"
-    grafast: "npm:^1.1.3"
-    grafserv: "npm:^1.0.2"
-    graphile-build: "npm:^5.1.1"
-    graphile-build-pg: "npm:^5.1.4"
-    graphile-config: "npm:^1.1.1"
-    graphile-utils: "npm:^5.0.3"
+    grafast: "npm:^1.3.0"
+    grafserv: "npm:^1.0.4"
+    graphile-build: "npm:^5.2.2"
+    graphile-build-pg: "npm:^5.3.0"
+    graphile-config: "npm:^1.1.3"
+    graphile-utils: "npm:^5.2.0"
     graphql: "npm:^16.9.0"
     iterall: "npm:^1.3.0"
     jsonwebtoken: "npm:^9.0.2"
     pg: "npm:^8.16.3"
-    pg-sql2: "npm:^5.0.1"
-    tamedevil: "npm:^0.1.1"
+    pg-sql2: "npm:^5.0.2"
+    tamedevil: "npm:^0.1.2"
     tslib: "npm:^2.8.1"
-    ws: "npm:^8.18.3"
+    ws: "npm:^8.22.1"
   peerDependencies:
-    "@dataplan/json": ^1.0.1
-    "@dataplan/pg": ^1.1.2
+    "@dataplan/json": ^1.0.2
+    "@dataplan/pg": ^1.3.0
     "@envelop/core": ^5.0.0
-    grafast: ^1.1.3
-    grafserv: ^1.0.2
-    graphile-build: ^5.1.1
-    graphile-build-pg: ^5.1.4
-    graphile-config: ^1.1.1
+    grafast: ^1.3.0
+    grafserv: ^1.0.4
+    graphile-build: ^5.2.2
+    graphile-build-pg: ^5.3.0
+    graphile-config: ^1.1.3
     graphql: ^16.9.0
     pg: ^8.7.1
-    pg-sql2: ^5.0.1
-    tamedevil: ^0.1.1
+    pg-sql2: ^5.0.2
+    tamedevil: ^0.1.2
   peerDependenciesMeta:
     "@envelop/core":
       optional: true
   bin:
     postgraphile: dist/cli-run.js
-  checksum: 10/1facf71ff76bcfb715cd2bfe221c54c263e780431aa408d58af13d7c949c3f03dbc3df4b007b6d4ba4edacd4417cd725b3327d8e979e729172a85eb1b522a929
+  checksum: 10/3513b152f919e696fdc0496e6957dad9dca0784251b55caed4d3beea6243dbde6d5ea8335ca38f19c83e9c7dd82419cef75cb96af2b7c395bc590e9c7fa1753e
   languageName: node
   linkType: hard
 
@@ -2146,12 +2061,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ruru@npm:^2.0.3":
-  version: 2.0.3
-  resolution: "ruru@npm:2.0.3"
+"ruru@npm:^2.0.4":
+  version: 2.0.4
+  resolution: "ruru@npm:2.0.4"
   dependencies:
     "@emotion/is-prop-valid": "npm:^1.4.0"
-    graphile-config: "npm:^1.1.2"
+    graphile-config: "npm:^1.1.3"
     graphql: "npm:^16.9.0"
     http-proxy: "npm:^1.18.1"
     ruru-types: "npm:^2.0.1"
@@ -2169,7 +2084,7 @@ __metadata:
       optional: true
   bin:
     ruru: dist/cli-run.js
-  checksum: 10/d59a488342a537d0df525d5708ce78e122a89f5d4cbd80205019b918eb0300a59e62939dfe90f75b1ff2af18640522e73c4440fe242f0c97f0e6a3f49bbe51d2
+  checksum: 10/4b72e3526deebffcd65abcf8aaf40501cf55cae11a595d8556db2c222addb132d43883740dc226b54f0f48a6859b9558203c9b7006b173efa5f955a66ab3dc2c
   languageName: node
   linkType: hard
 
@@ -2242,17 +2157,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"tamedevil@npm:0.1.1":
-  version: 0.1.1
-  resolution: "tamedevil@npm:0.1.1"
-  dependencies:
-    "@graphile/lru": "npm:^5.0.0"
-    tslib: "npm:^2.8.1"
-  checksum: 10/4d69db511c3306825b2c5d8b1b16fa36a29fd3de10dfcf8ff65ec147548253751aabe5700d409ea646d7cb6c5f63c274b0265ca05a09a4ae0c28d8a5196002bc
-  languageName: node
-  linkType: hard
-
-"tamedevil@npm:^0.1.1, tamedevil@npm:^0.1.2":
+"tamedevil@npm:0.1.2, tamedevil@npm:^0.1.2":
   version: 0.1.2
   resolution: "tamedevil@npm:0.1.2"
   dependencies:
@@ -2378,9 +2283,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"ws@npm:^8.18.3":
-  version: 8.23.0
-  resolution: "ws@npm:8.23.0"
+"ws@npm:^8.22.1":
+  version: 8.23.2
+  resolution: "ws@npm:8.23.2"
   peerDependencies:
     bufferutil: ^4.0.1
     utf-8-validate: ">=5.0.2"
@@ -2389,7 +2294,7 @@ __metadata:
       optional: true
     utf-8-validate:
       optional: true
-  checksum: 10/b9e8e16346288769bc945595e4dbb79e94f921e944e798ff7319e422efa05b10f670b2724b34729223689f4b9678e3089998392d236f10cbeccd5465a1b32c0a
+  checksum: 10/e18478a4d09a1d8a273dd28ee71919ac7385ca9868bd82a34d804d43717362664ea9f62031f1b4d2e7d02713f73e90b6a72bab74e896b8519a193a24bc3d1c5a
   languageName: node
   linkType: hard
 

@@ -488,9 +488,9 @@ const ShortErrorNamesPlugin: GraphileConfig.Plugin = {
 
 ## Compatibility
 
-- PostGraphile 5 (`postgraphile` ^5.1.5, `graphile-build` ^5.1.1,
-  `graphile-build-pg` ^5.1.5, `grafast` ^1.1.4, `@dataplan/pg` ^1.1.2,
-  `graphile-config` ^1.1.1) and `graphql` ^16.13.1.
+- PostGraphile 5 (`postgraphile` ^5.3.0, `graphile-build` ^5.2.2,
+  `graphile-build-pg` ^5.3.0, `grafast` ^1.3.0, `@dataplan/pg` ^1.3.0,
+  `graphile-config` ^1.1.3) and `graphql` ^16.13.1.
 - PostgreSQL 15, 16, 17 and 18: CI builds a schema against each.
 - Node.js 22 or newer.
 - Function bodies in `plpgsql` and `sql`.
