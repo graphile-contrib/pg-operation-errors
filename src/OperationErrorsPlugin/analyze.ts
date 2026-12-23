@@ -655,10 +655,17 @@ type Node = { out: Set<Item>; edges: Edge[] }
 const functionKey = (schema: string, name: string): string => `f:${schema}.${name}`
 const relationKey = (schema: string, name: string): string => `r:${schema}.${name}`
 
+// The writes a table mutation makes.
+const TABLE_WRITES = ['insert', 'update', 'delete'] as const
+export type TableWrite = (typeof TABLE_WRITES)[number]
+
 export type ErrorAnalysis = {
   // The errors of a function, all its overloads together; null when the
   // catalog holds no such function.
   errorsOf: (schema: string, name: string) => OperationErrors | null
+  // The errors one write of a table (`schema.name`) may raise: its triggers and
+  // cascades, and what they reach; null when the catalog holds no such table.
+  errorsOfWrite: (relation: string, event: TableWrite) => OperationErrors | null
 }
 
 // Whether a block's handlers let an error of the body out. The first handler
@@ -826,6 +833,11 @@ export async function analyzeCatalog(catalog: Catalog): Promise<ErrorAnalysis> {
     read.push([target, readFunction(fn, columnType, catalog.scalars), `${fn.schema}.${fn.name}`])
   }
   for (const [target, scope, where] of read) absorb(target, scope, where)
+  // The write of each table by each event a table mutation sets off, closed
+  // below with everything else.
+  for (const relation of catalog.relations) {
+    for (const event of TABLE_WRITES) writeNode(`${relation.schema}.${relation.name}`, event, null)
+  }
 
   // The least sets closed under the edges: a node raises what it raises itself
   // and what each node it reaches raises, less what the handlers on that edge
@@ -868,37 +880,44 @@ export async function analyzeCatalog(catalog: Catalog): Promise<ErrorAnalysis> {
     for (const item of each.out) if (typeof item !== 'string') everySite.add(item)
   }
   const described = new Map(describe([...everySite], kinds).map((error) => [error.code, error]))
+  // What a node reaches. A code is one description wherever it is raised, but
+  // the SQLSTATEs it is raised under are those of the raises this node reaches.
+  const errorsAt = (reached: Node): OperationErrors => {
+    const raised = new Map<string, Set<string>>()
+    const unread = new Set<string>()
+    for (const item of reached.out) {
+      if (typeof item === 'string') unread.add(item)
+      else raised.set(item.code, (raised.get(item.code) ?? new Set()).add(item.sqlstate))
+    }
+    return {
+      errors: [...raised.keys()].sort().map((code) => ({
+        ...described.get(code)!,
+        sqlstates: [...raised.get(code)!].sort()
+      })),
+      unread: [...unread]
+        .map((item) => {
+          const at = item.indexOf(':')
+          return { routine: item.slice(at + 1), reason: item.slice(0, at) as UnreadReason }
+        })
+        .sort((a, b) => a.routine.localeCompare(b.routine) || a.reason.localeCompare(b.reason))
+    }
+  }
   const cache = new Map<string, OperationErrors>()
   const errorsOf = (schema: string, name: string): OperationErrors | null => {
     const key = functionKey(schema, name)
     if (!functions.has(key)) return null
     let result = cache.get(key)
     if (result === undefined) {
-      // A code is one description wherever it is raised, but the SQLSTATEs it
-      // is raised under are those of the raises this function reaches.
-      const raised = new Map<string, Set<string>>()
-      const unread = new Set<string>()
-      for (const item of node(key).out) {
-        if (typeof item === 'string') unread.add(item)
-        else raised.set(item.code, (raised.get(item.code) ?? new Set()).add(item.sqlstate))
-      }
-      result = {
-        errors: [...raised.keys()].sort().map((code) => ({
-          ...described.get(code)!,
-          sqlstates: [...raised.get(code)!].sort()
-        })),
-        unread: [...unread]
-          .map((item) => {
-            const at = item.indexOf(':')
-            return { routine: item.slice(at + 1), reason: item.slice(0, at) as UnreadReason }
-          })
-          .sort((a, b) => a.routine.localeCompare(b.routine) || a.reason.localeCompare(b.reason))
-      }
+      result = errorsAt(node(key))
       cache.set(key, result)
     }
     return result
   }
-  return { errorsOf }
+  const errorsOfWrite = (relation: string, event: TableWrite): OperationErrors | null => {
+    const written = named.get(`w:${relation}:${event}`)
+    return written === undefined ? null : errorsAt(written)
+  }
+  return { errorsOf, errorsOfWrite }
 }
 
 function describe(

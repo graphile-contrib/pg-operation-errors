@@ -134,6 +134,32 @@ const FIXTURE = `
     COMMENT ON FUNCTION ${DOOR}.shared_refusal() IS E'@name operationErrorsFixtureSharedRefusal';
     COMMENT ON FUNCTION ${DOOR}.shared_defect() IS E'@name operationErrorsFixtureSharedDefect';
 
+    -- A table whose triggers refuse: one code only a table mutation reaches,
+    -- one a function mutation reaches too.
+    CREATE TABLE ${MODULE}.guarded (
+      id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+      name text NOT NULL
+    );
+    CREATE FUNCTION ${MODULE}.raise_shared() RETURNS void
+      LANGUAGE plpgsql AS $fn$
+    BEGIN
+      RAISE EXCEPTION 'OPERATION_ERRORS_FIXTURE.GUARDED.SHARED';
+    END
+    $fn$;
+    CREATE FUNCTION ${MODULE}.guard() RETURNS trigger
+      LANGUAGE plpgsql AS $fn$
+    BEGIN
+      IF NEW.name = 'refuse' THEN
+        RAISE EXCEPTION 'OPERATION_ERRORS_FIXTURE.GUARDED.REFUSED';
+      ELSIF NEW.name = 'shared' THEN
+        PERFORM ${MODULE}.raise_shared();
+      END IF;
+      RETURN NEW;
+    END
+    $fn$;
+    CREATE TRIGGER guard BEFORE INSERT OR UPDATE ON ${MODULE}.guarded
+      FOR EACH ROW EXECUTE FUNCTION ${MODULE}.guard();
+
     -- Raises nothing.
     CREATE FUNCTION ${DOOR}.quiet() RETURNS text
       LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = ''
@@ -152,7 +178,9 @@ const UNPUBLISHED = 'OPERATION_ERRORS_FIXTURE.ANSWER.UNPUBLISHED'
 const VERDICTS: NonNullable<OperationErrorsOptions['refusalVerdicts']> = {
   [REFUSED]: 'answeredAsAValueOfTheResult',
   [UNPUBLISHED]: 'failsTheRequest',
-  'OPERATION_ERRORS_FIXTURE.SHARED.CODE': 'answeredAsAValueOfTheResult'
+  'OPERATION_ERRORS_FIXTURE.SHARED.CODE': 'answeredAsAValueOfTheResult',
+  'OPERATION_ERRORS_FIXTURE.GUARDED.REFUSED': 'failsTheRequest',
+  'OPERATION_ERRORS_FIXTURE.GUARDED.SHARED': 'answeredAsAValueOfTheResult'
 }
 const REFUSED_TYPE = 'OperationErrorsFixtureRefuseRefusedError'
 
@@ -446,6 +474,75 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
       )
     ).catch(() => undefined)
     assert.ok(reportOfAFailedBuild.length > 0, 'the report is made before the build fails')
+
+    // A table mutation answers no value. What its write may raise is in the
+    // report as unpublished, and the verdicts judge it: a code only table
+    // mutations raise needs a verdict that fails the request, and one that
+    // is answered as a value fails the build; a code a function mutation raises
+    // too keeps its verdict, and the table mutation fails the request.
+    const GUARDED = 'OPERATION_ERRORS_FIXTURE.GUARDED.REFUSED'
+    const SHARED = 'OPERATION_ERRORS_FIXTURE.GUARDED.SHARED'
+    const reportOf = async (
+      options: OperationErrorsOptions
+    ): Promise<readonly MutationErrorsReport[]> => {
+      let received: readonly MutationErrorsReport[] = []
+      await makeSchema(
+        operationErrorsReportingPreset(
+          {
+            extends: [PostGraphileAmberPreset],
+            plugins: [OperationErrorsPlugin(options)],
+            pgServices: [makePgService({ pool: pool!, schemas: [MODULE, DOOR] })],
+            schema: { defaultBehavior: '+operationErrors' }
+          },
+          (report) => (received = report)
+        )
+      ).catch(() => undefined)
+      return received
+    }
+    const tableMutations = (report: readonly MutationErrorsReport[]) =>
+      report.filter((entry) => entry.function === `${MODULE}.guarded`)
+    const guardedReport = tableMutations(
+      await reportOf({ sqlstates: ['P0001'], refusalVerdicts: VERDICTS })
+    )
+    assert.deepEqual(
+      [...new Set(guardedReport.map((entry) => entry.event))].sort(),
+      ['delete', 'insert', 'update'],
+      'the table mutations are in the report, by the write they make'
+    )
+    for (const entry of guardedReport) {
+      assert.deepEqual(entry.published, [], `${entry.mutation} answers no value`)
+      assert.deepEqual(
+        [...entry.unpublished].sort(),
+        entry.event === 'delete' ? [] : [GUARDED, SHARED].sort(),
+        `${entry.mutation} lists what its write may raise`
+      )
+    }
+    const noVerdicts = tableMutations(await reportOf({ sqlstates: ['P0001'] }))
+    assert.ok(
+      noVerdicts.length > 0,
+      'a schema without verdicts reports them too, and nothing fails'
+    )
+    for (const entry of noVerdicts) assert.deepEqual(entry.published, [])
+    const tableUndecided = await failure({
+      sqlstates: ['P0001'],
+      refusalVerdicts: Object.fromEntries(
+        Object.entries(VERDICTS).filter(([code]) => code !== GUARDED)
+      )
+    })
+    assert.ok(tableUndecided.includes(GUARDED), tableUndecided)
+    assert.ok(tableUndecided.includes('createGuarded'), tableUndecided)
+    const promisesNothing = await failure({
+      sqlstates: ['P0001'],
+      refusalVerdicts: { ...VERDICTS, [GUARDED]: 'answeredAsAValueOfTheResult' }
+    })
+    assert.ok(promisesNothing.includes(GUARDED), promisesNothing)
+    assert.ok(promisesNothing.includes('createGuarded'), promisesNothing)
+    assert.ok(!promisesNothing.includes(SHARED), promisesNothing)
+    assert.equal(
+      memberNames(mutationFields['createGuarded']?.type),
+      'CreateGuardedPayload',
+      'a table mutation keeps its payload'
+    )
 
     // Without the preset's default the plugin is off: only the function whose
     // tag opts it in answers a union, and it publishes every refusal it may

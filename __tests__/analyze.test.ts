@@ -118,6 +118,91 @@ test('the SQLSTATEs of a code are those of the raises the function reaches', asy
   assert.deepEqual(sqlstates('both'), [['M.SHARED.CODE', ['P0001', 'UNPRC']]])
 })
 
+// A mutation of a table runs no function of its own: what it may raise is what
+// its write reaches, by event.
+test('a write of a table raises what its triggers, cascades and expressions reach', async () => {
+  const given = catalog({
+    functions: [
+      plpgsql('on_insert', `BEGIN RAISE EXCEPTION 'M.ON_INSERT.REFUSED'; END`),
+      plpgsql(
+        'on_update',
+        `BEGIN RAISE EXCEPTION 'M.ON_UPDATE.REFUSED' USING ERRCODE = 'UNPRC'; END`
+      ),
+      plpgsql('on_child_delete', `BEGIN RAISE EXCEPTION 'M.ON_CHILD_DELETE.REFUSED'; END`),
+      plpgsql('in_check', `BEGIN RAISE EXCEPTION 'M.IN_CHECK.REFUSED'; END`),
+      plpgsql('computed', `BEGIN RAISE EXCEPTION 'M.%.REFUSED', p_name; END`, [
+        { name: 'p_name', type: 'text' }
+      ])
+    ],
+    relations: [
+      { ...table('written'), expressions: ['m.in_check(id)'] },
+      table('parent'),
+      table('child'),
+      table('opaque')
+    ],
+    triggers: [
+      {
+        schema: 'm',
+        relation: 'written',
+        events: ['insert'],
+        functionSchema: 'm',
+        functionName: 'on_insert'
+      },
+      {
+        schema: 'm',
+        relation: 'written',
+        events: ['update'],
+        functionSchema: 'm',
+        functionName: 'on_update'
+      },
+      {
+        schema: 'm',
+        relation: 'child',
+        events: ['delete'],
+        functionSchema: 'm',
+        functionName: 'on_child_delete'
+      },
+      {
+        schema: 'm',
+        relation: 'opaque',
+        events: ['insert'],
+        functionSchema: 'm',
+        functionName: 'computed'
+      }
+    ],
+    cascades: [
+      {
+        schema: 'm',
+        relation: 'parent',
+        columns: ['id'],
+        event: 'delete',
+        childSchema: 'm',
+        childRelation: 'child',
+        childColumns: ['parent_id'],
+        childEvent: 'delete'
+      }
+    ]
+  })
+  const analysis = await analyzeCatalog(given)
+  const write = (relation: string, event: 'insert' | 'update' | 'delete') =>
+    analysis.errorsOfWrite(relation, event)!.errors.map((error) => [error.code, error.sqlstates])
+  assert.deepEqual(write('m.written', 'insert'), [
+    ['M.IN_CHECK.REFUSED', ['P0001']],
+    ['M.ON_INSERT.REFUSED', ['P0001']]
+  ])
+  assert.deepEqual(write('m.written', 'update'), [
+    ['M.IN_CHECK.REFUSED', ['P0001']],
+    ['M.ON_UPDATE.REFUSED', ['UNPRC']]
+  ])
+  assert.deepEqual(write('m.written', 'delete'), [['M.IN_CHECK.REFUSED', ['P0001']]])
+  assert.deepEqual(write('m.parent', 'delete'), [['M.ON_CHILD_DELETE.REFUSED', ['P0001']]])
+  assert.deepEqual(write('m.parent', 'insert'), [])
+  assert.deepEqual(analysis.errorsOfWrite('m.opaque', 'insert')!.unread, [
+    { routine: 'm.computed', reason: 'codeNotALiteral' }
+  ])
+  assert.equal(analysis.errorsOfWrite('m.absent', 'insert'), null)
+})
+
 test('the helper call names the code, by position and by name, in either kind of SQL body', async () => {
   const analysis = await analyzeCatalog(
     catalog({

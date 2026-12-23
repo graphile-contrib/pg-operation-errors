@@ -359,6 +359,14 @@ OperationErrorsPlugin({
 - `failsTheRequest` leaves the code a failed request, as it was without the
   plugin; [the report](#the-report) lists it under `unpublished`.
 - A code is exact: `*` is not a pattern.
+- A mutation of a table (create, update, delete) is not a function-backed
+  mutation and answers no value: it keeps its payload, and what its write may
+  raise (its triggers and cascades, and what they reach) is in
+  [the report](#the-report) as `unpublished`. The verdicts judge those codes too:
+  a code only table mutations raise needs a verdict, and it must be
+  `failsTheRequest`; `answeredAsAValueOfTheResult` on such a code fails the
+  build, naming it, because nobody would receive it. A code a function mutation
+  raises too keeps its verdict, and the table mutation fails the request.
 - The build fails, naming each code with the mutations that raise it, on an
   error a mutation may raise under a listed SQLSTATE that has no verdict, and
   naming each code, on a verdict about a code no opted-in mutation may raise:
@@ -411,7 +419,8 @@ await makeSchema(operationErrorsReportingPreset(preset, (received) => (report = 
 | Field         | Meaning                                                                                         |
 | ------------- | ----------------------------------------------------------------------------------------------- |
 | `mutation`    | The mutation's field name.                                                                      |
-| `function`    | The function behind it, `schema.name`.                                                          |
+| `function`    | The function behind it, or the table a table mutation writes, `schema.name`.                    |
+| `event`       | `insert`, `update` or `delete` for a table mutation; absent for a function.                     |
 | `published`   | The codes that are members of its result.                                                       |
 | `unpublished` | Codes its function may raise under a listed SQLSTATE that it does not publish: they still fail. |
 | `unread`      | What the analysis could not follow, each `{ routine, reason }` (see `failOnUnread`).            |
