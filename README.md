@@ -304,7 +304,9 @@ perform public.raise_exception('ACCOUNT.CHANGE_USERNAME.TAKEN',
 - The message is the code: upper-case segments joined by dots, matching
   `[A-Z][A-Z0-9_]*(\.[A-Z0-9_]+)+`. A message that is not a code is not an
   error of the convention and is not published.
-- The SQLSTATE is the `ERRCODE` named, or `P0001` when none is.
+- The SQLSTATE is the `ERRCODE` named, or `P0001` when none is. A mutation sees
+  the SQLSTATEs of the raises its own function reaches: the same code raised as
+  a defect elsewhere does not change how this mutation answers it.
 - The `DETAIL` is `jsonb_build_object('key', value, …)::text`, optionally
   wrapped in `jsonb_strip_nulls`. Its keys become the error type's fields.
 - `public.raise_exception(code [, detail])` is read as a raise with that message
@@ -368,8 +370,10 @@ OperationErrorsPlugin({
 Some raises cannot be read statically: dynamic SQL (`EXECUTE`), a message that
 is not a literal, a `DETAIL` whose keys are not literals, a body the parser
 refuses. They are never silently dropped: each is recorded, with the function it
-stands in, in [the report](#the-report) under `unread`. With
-`failOnUnread: true` the build fails instead:
+stands in, in [the report](#the-report) under `unread`, as the routine and a
+reason code (`codeNotALiteral`, `textNotRead`, `detailKeysNotLiterals`,
+`dynamicSql`) to compare, never the words. With `failOnUnread: true` the build
+fails instead, and the words are only the message:
 
 ```text
 Error: The errors of 1 mutation path(s) could not be read, so their results would be short of members:
@@ -410,7 +414,7 @@ await makeSchema(operationErrorsReportingPreset(preset, (received) => (report = 
 | `function`    | The function behind it, `schema.name`.                                                          |
 | `published`   | The codes that are members of its result.                                                       |
 | `unpublished` | Codes its function may raise under a listed SQLSTATE that it does not publish: they still fail. |
-| `unread`      | What the analysis could not follow (see `failOnUnread`).                                        |
+| `unread`      | What the analysis could not follow, each `{ routine, reason }` (see `failOnUnread`).            |
 
 The preset sets the schema option `operationErrorsReport`; setting that option
 yourself does the same. The report is handed over before the build checks

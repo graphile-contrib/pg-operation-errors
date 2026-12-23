@@ -84,7 +84,8 @@ export type Catalog = {
 // it is listed.
 export type OperationError = {
   code: string
-  // More than one when the same code is raised under different SQLSTATEs.
+  // The SQLSTATEs the code is raised under by the raises the function reaches:
+  // more than one when it reaches the same code raised under different ones.
   sqlstates: string[]
   // The keys of the jsonb `DETAIL`, each with the kind of its value: null when
   // the raises disagree or the value's type cannot be read.
@@ -94,11 +95,18 @@ export type OperationError = {
   detailOpen: boolean
 }
 
+// Why the reading could not follow a stretch of a routine, by a code the
+// caller can compare, never by its wording.
+export type UnreadReason =
+  'codeNotALiteral' | 'textNotRead' | 'detailKeysNotLiterals' | 'dynamicSql'
+
+// One thing the reading could not follow, in the routine it stands in
+// (`schema.name`): the routine may answer with codes `errors` does not list.
+export type Unread = { routine: string; reason: UnreadReason }
+
 export type OperationErrors = {
   errors: OperationError[]
-  // What the reading could not follow, each named with the routine it stands
-  // in: the routine may answer with codes `errors` does not list.
-  unread: string[]
+  unread: Unread[]
 }
 
 type DetailShape =
@@ -123,7 +131,7 @@ type Block = { body: Scope; handlers: Handler[] }
 // block, a block's statements, or one handler's.
 type Scope = {
   raises: RaiseSite[]
-  unread: string[]
+  unread: UnreadReason[]
   references: Reference[]
   writes: Write[]
   blocks: Block[]
@@ -165,9 +173,9 @@ const TYPE_SPELLINGS: Record<string, string> = {
   bool: 'boolean',
   varchar: 'character varying'
 }
-const UNREAD_CODE = 'an error whose code is not a literal of the convention'
-const UNREAD_TEXT = 'a text the parser does not read'
-const UNREAD_DETAIL = 'a DETAIL whose keys are not literals'
+const UNREAD_CODE: UnreadReason = 'codeNotALiteral'
+const UNREAD_TEXT: UnreadReason = 'textNotRead'
+const UNREAD_DETAIL: UnreadReason = 'detailKeysNotLiterals'
 
 const emptyScope = (): Scope => ({ raises: [], unread: [], references: [], writes: [], blocks: [] })
 
@@ -532,7 +540,7 @@ function readPlpgsql(node: unknown, scope: Scope, typing: Typing): void {
         readRaise(value, scope, typing)
         break
       case 'PLpgSQL_stmt_dynexecute':
-        scope.unread.push('dynamic SQL')
+        scope.unread.push('dynamicSql')
         break
       case 'PLpgSQL_expr':
         readExpression(value, scope, typing)
@@ -636,7 +644,8 @@ const sameCondition = (condition: string, sqlstate: string): boolean => {
   return a === b || CONDITION_NAMES[a] === b || CONDITION_NAMES[b] === a
 }
 
-// What a node may raise: a site, or a reason the reading stopped.
+// What a node may raise: a site, or the reason the reading stopped as
+// `<reason>:<routine>` (a reason is a code without a colon).
 type Item = RaiseSite | string
 
 type Edge = { to: Node; handlers: readonly Handler[] | null }
@@ -782,7 +791,7 @@ export async function analyzeCatalog(catalog: Catalog): Promise<ErrorAnalysis> {
 
   const absorb = (target: Node, scope: Scope, where: string): void => {
     for (const site of scope.raises) target.out.add(site)
-    for (const reason of scope.unread) target.out.add(`${where}: ${reason}`)
+    for (const reason of scope.unread) target.out.add(`${reason}:${where}`)
     for (const reference of scope.references) {
       const fn = functionKey(reference.schema, reference.name)
       const relation = relationKey(reference.schema, reference.name)
@@ -865,15 +874,25 @@ export async function analyzeCatalog(catalog: Catalog): Promise<ErrorAnalysis> {
     if (!functions.has(key)) return null
     let result = cache.get(key)
     if (result === undefined) {
-      const raised = new Set<string>()
+      // A code is one description wherever it is raised, but the SQLSTATEs it
+      // is raised under are those of the raises this function reaches.
+      const raised = new Map<string, Set<string>>()
       const unread = new Set<string>()
       for (const item of node(key).out) {
         if (typeof item === 'string') unread.add(item)
-        else raised.add(item.code)
+        else raised.set(item.code, (raised.get(item.code) ?? new Set()).add(item.sqlstate))
       }
       result = {
-        errors: [...raised].sort().map((code) => described.get(code)!),
-        unread: [...unread].sort()
+        errors: [...raised.keys()].sort().map((code) => ({
+          ...described.get(code)!,
+          sqlstates: [...raised.get(code)!].sort()
+        })),
+        unread: [...unread]
+          .map((item) => {
+            const at = item.indexOf(':')
+            return { routine: item.slice(at + 1), reason: item.slice(0, at) as UnreadReason }
+          })
+          .sort((a, b) => a.routine.localeCompare(b.routine) || a.reason.localeCompare(b.reason))
       }
       cache.set(key, result)
     }

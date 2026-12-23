@@ -97,6 +97,27 @@ test('a raise names its code, its SQLSTATE and the keys of its detail', async ()
   assert.equal(analysis.errorsOf('m', 'absent'), null)
 })
 
+// The same code raised under two SQLSTATEs in two places of one schema: a
+// function sees only the SQLSTATEs of the raises it reaches, so a code that
+// one door raises as a business refusal and another raises as a defect is not
+// answered as a value by the door that raises the defect.
+test('the SQLSTATEs of a code are those of the raises the function reaches', async () => {
+  const analysis = await analyzeCatalog(
+    catalog({
+      functions: [
+        plpgsql('refusing', `BEGIN RAISE EXCEPTION 'M.SHARED.CODE'; END`),
+        plpgsql('defective', `BEGIN RAISE EXCEPTION 'M.SHARED.CODE' USING ERRCODE = 'UNPRC'; END`),
+        plpgsql('both', `BEGIN PERFORM m.refusing(); PERFORM m.defective(); END`)
+      ]
+    })
+  )
+  const sqlstates = (name: string) =>
+    analysis.errorsOf('m', name)!.errors.map((error) => [error.code, error.sqlstates])
+  assert.deepEqual(sqlstates('refusing'), [['M.SHARED.CODE', ['P0001']]])
+  assert.deepEqual(sqlstates('defective'), [['M.SHARED.CODE', ['UNPRC']]])
+  assert.deepEqual(sqlstates('both'), [['M.SHARED.CODE', ['P0001', 'UNPRC']]])
+})
+
 test('the helper call names the code, by position and by name, in either kind of SQL body', async () => {
   const analysis = await analyzeCatalog(
     catalog({
@@ -393,10 +414,10 @@ test('what cannot be read is named, not dropped', async () => {
   assert.deepEqual((await analyzeCatalog(given)).errorsOf('m', 'door'), {
     errors: [],
     unread: [
-      'm.broken: a text the parser does not read',
-      'm.computed: an error whose code is not a literal of the convention',
-      'm.dynamic: dynamic SQL',
-      'm.formatted: an error whose code is not a literal of the convention'
+      { routine: 'm.broken', reason: 'textNotRead' },
+      { routine: 'm.computed', reason: 'codeNotALiteral' },
+      { routine: 'm.dynamic', reason: 'dynamicSql' },
+      { routine: 'm.formatted', reason: 'codeNotALiteral' }
     ]
   })
 })
@@ -435,7 +456,7 @@ test('a detail value is typed from what the function declares', async () => {
     ]
   })
   const read = (await analyzeCatalog(given)).errorsOf('m', 'door')!
-  assert.deepEqual(read.unread, ['m.door: a DETAIL whose keys are not literals'])
+  assert.deepEqual(read.unread, [{ routine: 'm.door', reason: 'detailKeysNotLiterals' }])
   const [disagrees, open, typed] = read.errors
   assert.deepEqual(typed!.detail, {
     cast: 'text',

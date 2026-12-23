@@ -117,6 +117,23 @@ const FIXTURE = `
     COMMENT ON FUNCTION ${DOOR}.undeclared(uuid) IS E'@name operationErrorsFixtureUndeclared';
     COMMENT ON FUNCTION ${DOOR}.tagged_in(uuid) IS
       E'@name operationErrorsFixtureTaggedIn\n@behavior +operationErrors';
+    -- One code, raised as a business refusal by one door and as a defect by
+    -- another: only the first answers it as a value.
+    CREATE FUNCTION ${DOOR}.shared_refusal() RETURNS text
+      LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+    BEGIN
+      RAISE EXCEPTION 'OPERATION_ERRORS_FIXTURE.SHARED.CODE';
+    END
+    $fn$;
+    CREATE FUNCTION ${DOOR}.shared_defect() RETURNS text
+      LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+    BEGIN
+      RAISE EXCEPTION 'OPERATION_ERRORS_FIXTURE.SHARED.CODE' USING ERRCODE = 'XX000';
+    END
+    $fn$;
+    COMMENT ON FUNCTION ${DOOR}.shared_refusal() IS E'@name operationErrorsFixtureSharedRefusal';
+    COMMENT ON FUNCTION ${DOOR}.shared_defect() IS E'@name operationErrorsFixtureSharedDefect';
+
     -- Raises nothing.
     CREATE FUNCTION ${DOOR}.quiet() RETURNS text
       LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = ''
@@ -134,7 +151,8 @@ const REFUSED = 'OPERATION_ERRORS_FIXTURE.REFUSE.REFUSED'
 const UNPUBLISHED = 'OPERATION_ERRORS_FIXTURE.ANSWER.UNPUBLISHED'
 const VERDICTS: NonNullable<OperationErrorsOptions['refusalVerdicts']> = {
   [REFUSED]: 'answeredAsAValueOfTheResult',
-  [UNPUBLISHED]: 'failsTheRequest'
+  [UNPUBLISHED]: 'failsTheRequest',
+  'OPERATION_ERRORS_FIXTURE.SHARED.CODE': 'answeredAsAValueOfTheResult'
 }
 const REFUSED_TYPE = 'OperationErrorsFixtureRefuseRefusedError'
 
@@ -396,6 +414,25 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
     assert.deepEqual(reported(FIXTURE_FIELD)?.unpublished, [UNPUBLISHED])
     assert.deepEqual(reported('operationErrorsFixtureUndeclared')?.published, [REFUSED])
     assert.deepEqual(reported('operationErrorsFixtureQuiet')?.published, [])
+    assert.deepEqual(
+      reported(FIXTURE_FIELD)?.unread,
+      [{ routine: `${DOOR}.answer`, reason: 'dynamicSql' }],
+      'what could not be read is named by a code'
+    )
+    assert.deepEqual(
+      memberNames(
+        schema.getMutationType()?.getFields()['operationErrorsFixtureSharedRefusal']?.type
+      ),
+      ['OperationErrorsFixtureSharedRefusalPayload', 'OperationErrorsFixtureSharedCodeError'],
+      'a code raised as a business refusal is answered as a value'
+    )
+    assert.deepEqual(
+      memberNames(
+        schema.getMutationType()?.getFields()['operationErrorsFixtureSharedDefect']?.type
+      ),
+      ['OperationErrorsFixtureSharedDefectPayload'],
+      'the same code raised as a defect by another function is not'
+    )
     let reportOfAFailedBuild: readonly MutationErrorsReport[] = []
     await makeSchema(
       operationErrorsReportingPreset(

@@ -6,7 +6,23 @@ import { EXPORTABLE } from 'graphile-build'
 import type { PgCodec, PgResource } from '@dataplan/pg'
 import { DEFAULT_ACCEPT_FLAGS, Step, TRAP_ERROR, type ExecutionDetails } from 'grafast'
 import type { GraphQLObjectType, GraphQLOutputType } from 'graphql'
-import { analyzeCatalog, type ErrorAnalysis, type OperationError } from './analyze.ts'
+import {
+  analyzeCatalog,
+  type ErrorAnalysis,
+  type OperationError,
+  type Unread,
+  type UnreadReason
+} from './analyze.ts'
+
+export type { Unread, UnreadReason }
+
+// The words of the build's failure for each reason; a caller compares the code.
+const UNREAD_TEXT: Readonly<Record<UnreadReason, string>> = {
+  codeNotALiteral: 'an error whose code is not a literal of the convention',
+  textNotRead: 'a text the parser does not read',
+  detailKeysNotLiterals: 'a DETAIL whose keys are not literals',
+  dynamicSql: 'dynamic SQL'
+}
 import { loadCatalog } from './catalog.ts'
 
 export type RefusalVerdict = 'answeredAsAValueOfTheResult' | 'failsTheRequest'
@@ -38,7 +54,7 @@ declare global {
       // the schema answers as values.
       operationErrors?: readonly OperationError[]
       // What the reading of the function's errors could not follow.
-      operationErrorsUnread?: readonly string[]
+      operationErrorsUnread?: readonly Unread[]
     }
   }
   namespace GraphileBuild {
@@ -68,8 +84,9 @@ export type MutationErrorsReport = {
   // The codes its function may raise under a listed SQLSTATE that it does not
   // publish: each fails the request.
   unpublished: readonly string[]
-  // What the reading of its function could not follow.
-  unread: readonly string[]
+  // What the reading of its function could not follow, each with the routine
+  // it stands in and the reason as a code (`UnreadReason`).
+  unread: readonly Unread[]
 }
 
 // The schema's preset with the report handed to `receive`.
@@ -324,7 +341,7 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
           if (options.failOnUnread === true) {
             const unread = mutations.flatMap(({ resource, fieldName }) =>
               (resource.extensions?.operationErrorsUnread ?? []).map(
-                (reason) => `  ${fieldName}: ${reason}`
+                ({ routine, reason }) => `  ${fieldName}: ${routine}: ${UNREAD_TEXT[reason]}`
               )
             )
             if (unread.length > 0) {
