@@ -162,6 +162,15 @@ const FIXTURE = `
     CREATE TRIGGER guard BEFORE INSERT OR UPDATE ON ${MODULE}.guarded
       FOR EACH ROW EXECUTE FUNCTION ${MODULE}.guard();
 
+    -- A code the reading cannot follow: it is built from a parameter.
+    CREATE FUNCTION ${DOOR}.computed_code(p_reason text) RETURNS text
+      LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+    BEGIN
+      RAISE EXCEPTION USING MESSAGE = 'OPERATION_ERRORS_FIXTURE.COMPUTED.' || p_reason;
+    END
+    $fn$;
+    COMMENT ON FUNCTION ${DOOR}.computed_code(text) IS E'@name operationErrorsFixtureComputedCode';
+
     -- Raises nothing.
     CREATE FUNCTION ${DOOR}.quiet() RETURNS text
       LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = ''
@@ -377,14 +386,55 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
     assert.equal(unlisted.data, null)
     assert.equal(unlisted.error, 'OPERATION_ERRORS_FIXTURE.ANSWER.UNLISTED')
 
-    // The fixture door reaches dynamic SQL, so a build told to fail on what it
-    // cannot read fails and names the door.
+    // What could not be read is judged by its reason, one verdict for each
+    // reason the plugin knows. The fixture reaches dynamic SQL (`answer`) and a
+    // code built from a parameter (`computed_code`).
+    const everyReasonFails: NonNullable<OperationErrorsOptions['unreadVerdicts']> = {
+      codeNotALiteral: 'failsTheBuild',
+      textNotRead: 'failsTheBuild',
+      detailKeysNotLiterals: 'failsTheBuild',
+      dynamicSql: 'failsTheBuild'
+    }
     const unread = await failure({
       sqlstates: ['P0001'],
       refusalVerdicts: VERDICTS,
-      failOnUnread: true
+      unreadVerdicts: everyReasonFails
     })
     assert.match(unread, new RegExp(`${field!.name}: ${DOOR}\\.answer: dynamic SQL`))
+    assert.match(unread, /operationErrorsFixtureComputedCode: .*computed_code: an error whose code/)
+    const onlyTheCodeFails = await failure({
+      sqlstates: ['P0001'],
+      refusalVerdicts: VERDICTS,
+      unreadVerdicts: { ...everyReasonFails, dynamicSql: 'staysUnread' }
+    })
+    assert.match(onlyTheCodeFails, /operationErrorsFixtureComputedCode/)
+    assert.ok(!onlyTheCodeFails.includes('dynamic SQL'), onlyTheCodeFails)
+    const nothingFails = await failure({
+      sqlstates: ['P0001'],
+      refusalVerdicts: VERDICTS,
+      unreadVerdicts: {
+        codeNotALiteral: 'staysUnread',
+        textNotRead: 'staysUnread',
+        detailKeysNotLiterals: 'staysUnread',
+        dynamicSql: 'staysUnread'
+      }
+    })
+    assert.equal(nothingFails, 'the build went through')
+    const withoutOption = await failure({ sqlstates: ['P0001'], refusalVerdicts: VERDICTS })
+    assert.equal(
+      withoutOption,
+      'the build went through',
+      'no verdicts on what is unread judge nothing'
+    )
+    // A reason the record does not name -- one the plugin adds later, for a
+    // caller that is not type-checked -- fails the build until it is judged.
+    const { codeNotALiteral: _judged, ...withoutOneReason } = everyReasonFails
+    const forgotten = await failure({
+      sqlstates: ['P0001'],
+      refusalVerdicts: VERDICTS,
+      unreadVerdicts: { ...withoutOneReason, dynamicSql: 'staysUnread' } as never
+    })
+    assert.match(forgotten, /operationErrorsFixtureComputedCode/)
 
     // A raised code no verdict decides fails the build, naming it with every
     // mutation that raises it; one that is decided is not named.
