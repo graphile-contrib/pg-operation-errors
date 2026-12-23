@@ -406,6 +406,28 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
     }
     assert.ok(!undecidedEverywhere.includes(TAGGED_OUT_FIELD), undecidedEverywhere)
 
+    // The verdicts are copied once, at construction, and read as codes of the
+    // copy: what the record inherits is no verdict, and a record changed after
+    // the plugin was made changes nothing.
+    const inherited = await failure({
+      sqlstates: ['P0001'],
+      refusalVerdicts: Object.create(VERDICTS) as typeof VERDICTS
+    })
+    assert.ok(inherited.includes(`${REFUSED} (`), `an inherited entry is no verdict: ${inherited}`)
+    const live: Record<string, 'answeredAsAValueOfTheResult' | 'failsTheRequest'> = { ...VERDICTS }
+    const copied = OperationErrorsPlugin({ sqlstates: ['P0001'], refusalVerdicts: live })
+    delete live[UNPUBLISHED]
+    const afterwards = await makeSchema({
+      extends: [PostGraphileAmberPreset],
+      plugins: [copied],
+      pgServices: [makePgService({ pool: pool!, schemas: [MODULE, DOOR] })],
+      schema: { defaultBehavior: '+operationErrors' }
+    }).then(
+      () => 'the build went through',
+      (error: unknown) => String(error)
+    )
+    assert.equal(afterwards, 'the build went through', 'the plugin keeps the verdicts it was given')
+
     // A verdict about a code no mutation raises fails the build, naming it. A
     // code is exact: a pattern is the name of no code.
     const nobodyRaises = await failure({

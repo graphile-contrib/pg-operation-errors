@@ -187,6 +187,12 @@ const OperationOutcomeStep = EXPORTABLE(
  */
 export function OperationErrorsPlugin(options: OperationErrorsOptions): GraphileConfig.Plugin {
   const sqlstates = [...options.sqlstates]
+  // Copied once: a code is looked up in the copy, so what the record inherits
+  // is no verdict and a record changed afterwards changes nothing.
+  const verdicts: ReadonlyMap<string, RefusalVerdict> | undefined =
+    options.refusalVerdicts === undefined
+      ? undefined
+      : new Map(Object.entries(options.refusalVerdicts))
   return {
     name: 'OperationErrorsPlugin',
     after: ['PgCustomTypeFieldPlugin'],
@@ -317,7 +323,6 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
           // What each mutation publishes of what its function may raise: the
           // codes decided `answeredAsAValueOfTheResult`, or every one without
           // verdicts.
-          const verdicts = options.refusalVerdicts
           const publishedOf = new Map<string, readonly OperationError[]>()
           for (const { resource, fieldName } of mutations) {
             const raised = resource.extensions?.operationErrors ?? []
@@ -325,7 +330,9 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
               fieldName,
               verdicts === undefined
                 ? raised
-                : raised.filter((error) => verdicts[error.code] === 'answeredAsAValueOfTheResult')
+                : raised.filter(
+                    (error) => verdicts.get(error.code) === 'answeredAsAValueOfTheResult'
+                  )
             )
           }
 
@@ -511,7 +518,7 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
         },
         // Every mutation field is known: the report, then the verdicts.
         finalize(schema, build) {
-          judgeAndReport(build, options)
+          judgeAndReport(build, verdicts, options.failOnUnread === true)
           return schema
         }
       }
@@ -530,16 +537,19 @@ const TABLE_MUTATIONS = new WeakMap<object, TableMutation[]>()
 // What every mutation of the schema -- of a function, then of a table -- may
 // raise and publishes, handed to the report; then the build is held to the
 // verdicts and to `failOnUnread`.
-function judgeAndReport(build: GraphileBuild.Build, options: OperationErrorsOptions): void {
+function judgeAndReport(
+  build: GraphileBuild.Build,
+  verdicts: ReadonlyMap<string, RefusalVerdict> | undefined,
+  failOnUnread: boolean
+): void {
   const functions = mutationResources(build)
   const tables = TABLE_MUTATIONS.get(build) ?? []
   if (functions.length === 0 && tables.length === 0) return
-  const verdicts = options.refusalVerdicts
   const entries: (MutationErrorsReport & { raised: readonly string[] })[] = []
   for (const { resource, fieldName } of functions) {
     const raised = (resource.extensions?.operationErrors ?? []).map((error) => error.code)
     const published = raised.filter(
-      (code) => verdicts === undefined || verdicts[code] === 'answeredAsAValueOfTheResult'
+      (code) => verdicts === undefined || verdicts.get(code) === 'answeredAsAValueOfTheResult'
     )
     const pg = resource.extensions?.pg
     entries.push({
@@ -581,14 +591,14 @@ function judgeAndReport(build: GraphileBuild.Build, options: OperationErrorsOpti
       const { functions: byFunctions, tables: byTables } = raisedBy.get(code)!
       return `${code} (${[...byFunctions, ...byTables].join(', ')})`
     }
-    const undecided = [...raisedBy.keys()].filter((code) => verdicts[code] === undefined)
-    const ofNobody = Object.keys(verdicts).filter((code) => !raisedBy.has(code))
+    const undecided = [...raisedBy.keys()].filter((code) => !verdicts.has(code))
+    const ofNobody = [...verdicts.keys()].filter((code) => !raisedBy.has(code))
     // A table mutation answers no value, so a code only table mutations raise
     // cannot be answered as one.
     const promisesNothing = [...raisedBy]
       .filter(
         ([code, holder]) =>
-          verdicts[code] === 'answeredAsAValueOfTheResult' && holder.functions.length === 0
+          verdicts.get(code) === 'answeredAsAValueOfTheResult' && holder.functions.length === 0
       )
       .map(([code]) => code)
     const problems = [
@@ -606,7 +616,7 @@ function judgeAndReport(build: GraphileBuild.Build, options: OperationErrorsOpti
       throw new Error(`The refusals of the schema: ${problems.join('; ')}.`)
     }
   }
-  if (options.failOnUnread === true) {
+  if (failOnUnread) {
     const unread = entries.flatMap(({ mutation, unread: reasons }) =>
       reasons.map(({ routine, reason }) => `  ${mutation}: ${routine}: ${UNREAD_TEXT[reason]}`)
     )
