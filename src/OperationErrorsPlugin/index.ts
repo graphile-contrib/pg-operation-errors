@@ -9,27 +9,22 @@ import type { GraphQLObjectType, GraphQLOutputType } from 'graphql'
 import { analyzeCatalog, type ErrorAnalysis, type OperationError } from './analyze.ts'
 import { loadCatalog } from './catalog.ts'
 
+export type RefusalVerdict = 'answeredAsAValueOfTheResult' | 'failsTheRequest'
+
 export type OperationErrorsOptions = {
   // The SQLSTATEs whose errors a mutation answers as a value of its result
   // instead of failing the request. A trailing `*` stands for the rest of the
   // code, so `P0*` is a class.
   sqlstates: readonly string[]
-  // The codes each mutation publishes, by the mutation's field name: of the
-  // errors its function may raise under a listed SQLSTATE, only one whose code
-  // a pattern here matches is a member of its result; any other fails the
-  // request as it did. In a pattern `*` stands for any run of characters
-  // (`USER.CHANGE_USERNAME.*`). A key that names no mutation fails the build.
-  // A pattern that matches no error of its mutation is unraised: see
-  // `failOnUnraisedErrors`. Left out, every mutation publishes every such
-  // error.
-  codes?: Readonly<Record<string, readonly string[]>>
-  // Fail the build when a pattern of `codes` matches no error its mutation's
-  // function may raise: what it named is gone. On unless set to `false`; then
-  // a pattern without `*` still publishes its code -- a member whose fields
-  // are those of another raise of the code in the schema, or `errorCode` alone
-  // -- and a pattern with `*` publishes nothing. Either way the report lists
-  // the pattern under `unraised`.
-  failOnUnraisedErrors?: boolean
+  // One verdict per refusal -- an error code the functions of the mutations
+  // may raise under a listed SQLSTATE -- for the whole schema: a code decided
+  // `answeredAsAValueOfTheResult` is a member of the result of every mutation
+  // whose function may raise it; a code decided `failsTheRequest` fails the
+  // request as it did. The build fails, naming each, on a code a mutation may
+  // raise that has no verdict and on a verdict about a code no mutation may
+  // raise. A code is exact: `*` is no pattern. Left out, every refusal is
+  // answered as a value.
+  refusalVerdicts?: Readonly<Record<string, RefusalVerdict>>
   // Fail the build when the errors of a published mutation's function could
   // not all be read (dynamic SQL, a code that is not a literal): its result
   // would be short of a member. Off unless set.
@@ -71,13 +66,10 @@ export type MutationErrorsReport = {
   // The codes that are members of its result.
   published: readonly string[]
   // The codes its function may raise under a listed SQLSTATE that it does not
-  // publish: each fails the request. Declaring one publishes it.
+  // publish: each fails the request.
   unpublished: readonly string[]
   // What the reading of its function could not follow.
   unread: readonly string[]
-  // The patterns of `codes` for it that match no error its function may
-  // raise (published only under `failOnUnraisedErrors: false`).
-  unraised: readonly string[]
 }
 
 // The schema's preset with the report handed to `receive`.
@@ -170,13 +162,6 @@ const OperationOutcomeStep = EXPORTABLE(
  */
 export function OperationErrorsPlugin(options: OperationErrorsOptions): GraphileConfig.Plugin {
   const sqlstates = [...options.sqlstates]
-  const matcher = (pattern: string): RegExp =>
-    new RegExp(
-      `^${pattern
-        .split('*')
-        .map((part) => part.replace(/[.$]/g, '\\$&'))
-        .join('.*')}$`
-    )
   return {
     name: 'OperationErrorsPlugin',
     after: ['PgCustomTypeFieldPlugin'],
@@ -283,55 +268,23 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
           const mutations = mutationResources(build)
           if (mutations.length === 0) return _
 
-          // What each mutation publishes of what its function may raise. A
-          // key or a pattern that names nothing was renamed or removed where
-          // it is raised: the declaration must follow.
-          const gone: string[] = []
-          const declared = options.codes
-          const failOnUnraised = options.failOnUnraisedErrors !== false
-          for (const key of Object.keys(declared ?? {})) {
-            if (!mutations.some((each) => each.fieldName === key)) gone.push(key)
-          }
-          // A code is one type wherever it is published, so an unraised code
-          // takes the description of a raise of it by another mutation.
-          const raisedByCode = new Map<string, OperationError>()
-          for (const { resource } of mutations) {
-            for (const error of resource.extensions?.operationErrors ?? []) {
-              if (!raisedByCode.has(error.code)) raisedByCode.set(error.code, error)
-            }
-          }
+          // What each mutation publishes of what its function may raise: the
+          // codes decided `answeredAsAValueOfTheResult`, or every one without
+          // verdicts.
+          const verdicts = options.refusalVerdicts
           const publishedOf = new Map<string, readonly OperationError[]>()
-          const unraisedOf = new Map<string, readonly string[]>()
+          const raisedBy = new Map<string, string[]>()
           for (const { resource, fieldName } of mutations) {
             const raised = resource.extensions?.operationErrors ?? []
-            if (declared === undefined) {
-              publishedOf.set(fieldName, raised)
-              continue
+            for (const error of raised) {
+              raisedBy.set(error.code, [...(raisedBy.get(error.code) ?? []), fieldName])
             }
-            const published = new Set<OperationError>()
-            const unraised: string[] = []
-            const announced: OperationError[] = []
-            for (const pattern of declared[fieldName] ?? []) {
-              const matched = raised.filter((error) => matcher(pattern).test(error.code))
-              for (const error of matched) published.add(error)
-              if (matched.length > 0) continue
-              unraised.push(pattern)
-              if (failOnUnraised) gone.push(`${fieldName}: ${pattern}`)
-              else if (!pattern.includes('*'))
-                announced.push(
-                  raisedByCode.get(pattern) ?? {
-                    code: pattern,
-                    sqlstates: [],
-                    detail: {},
-                    detailOpen: false
-                  }
-                )
-            }
-            unraisedOf.set(fieldName, unraised)
-            publishedOf.set(fieldName, [
-              ...raised.filter((error) => published.has(error)),
-              ...announced
-            ])
+            publishedOf.set(
+              fieldName,
+              verdicts === undefined
+                ? raised
+                : raised.filter((error) => verdicts[error.code] === 'answeredAsAValueOfTheResult')
+            )
           }
           build.options.operationErrorsReport?.(
             mutations.map(({ resource, fieldName }) => {
@@ -346,15 +299,26 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
                 unpublished: (resource.extensions?.operationErrors ?? [])
                   .map((error) => error.code)
                   .filter((code) => !published.has(code)),
-                unread: resource.extensions?.operationErrorsUnread ?? [],
-                unraised: unraisedOf.get(fieldName) ?? []
+                unread: resource.extensions?.operationErrorsUnread ?? []
               }
             })
           )
-          if (gone.length > 0) {
-            throw new Error(
-              `The schema publishes what no mutation of it raises: ${gone.join(', ')}.`
-            )
+          if (verdicts !== undefined) {
+            const undecided = [...raisedBy].filter(([code]) => verdicts[code] === undefined)
+            const ofNobody = Object.keys(verdicts).filter((code) => !raisedBy.has(code))
+            const problems = [
+              undecided.length > 0
+                ? `no verdict decides the refusals ${undecided
+                    .map(([code, fields]) => `${code} (${fields.join(', ')})`)
+                    .join('; ')}`
+                : '',
+              ofNobody.length > 0
+                ? `a verdict is about refusals no mutation raises: ${ofNobody.join(', ')}`
+                : ''
+            ].filter((problem) => problem !== '')
+            if (problems.length > 0) {
+              throw new Error(`The refusals of the schema: ${problems.join('; ')}.`)
+            }
           }
 
           if (options.failOnUnread === true) {
