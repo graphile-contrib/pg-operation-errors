@@ -7,13 +7,13 @@
 // report a skipped test, which is not a green result.
 //
 // The fixture is one door whose function refuses in every way the plugin tells
-// apart: a business refusal raised by a function it calls (published by a
-// pattern, answered as a value), a defect under another SQLSTATE (not lifted),
-// a refusal a handler keeps (not published), one the surface does not publish
-// and one raised from dynamic SQL (not readable, so not published). The schema
-// is checked for exactly the published member and its typed fields; the door is
-// then run each way, the write it makes before refusing is checked gone, and a
-// read through the payload is checked to follow the write.
+// apart: a business refusal raised by a function it calls (decided to be
+// answered as a value), a defect under another SQLSTATE (not lifted), a refusal
+// a handler keeps (not raised), one decided to fail the request and one raised
+// from dynamic SQL (not readable, so not raised). The schema is checked for
+// exactly the answered member and its typed fields; the door is then run each
+// way, the write it makes before refusing is checked gone, and a read through
+// the payload is checked to follow the write.
 //
 // The plugin answers only the functions that opt in to its behavior
 // `operationErrors`: the main build opts every function in through the preset's
@@ -86,8 +86,8 @@ const FIXTURE = `
       LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
       RETURN (SELECT count(*)::int FROM ${MODULE}.written);
 
-    -- Reaches the same refusal and declares nothing: what a mutation
-    -- publishes is its own.
+    -- Reaches the same refusal and decides nothing: a refusal is decided once,
+    -- for every mutation that reaches it.
     CREATE FUNCTION ${DOOR}.undeclared(p_id uuid) RETURNS text
       LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
     BEGIN
@@ -117,7 +117,7 @@ const FIXTURE = `
     COMMENT ON FUNCTION ${DOOR}.undeclared(uuid) IS E'@name operationErrorsFixtureUndeclared';
     COMMENT ON FUNCTION ${DOOR}.tagged_in(uuid) IS
       E'@name operationErrorsFixtureTaggedIn\n@behavior +operationErrors';
-    -- Raises nothing: what it declares is unraised.
+    -- Raises nothing.
     CREATE FUNCTION ${DOOR}.quiet() RETURNS text
       LANGUAGE sql VOLATILE SECURITY DEFINER SET search_path = ''
       RETURN 'quiet';
@@ -130,7 +130,12 @@ const FIXTURE = `
 const FIXTURE_FIELD = 'operationErrorsFixtureAnswer'
 const TAGGED_IN_FIELD = 'operationErrorsFixtureTaggedIn'
 const TAGGED_OUT_FIELD = 'operationErrorsFixtureTaggedOut'
-const PUBLISHED = { [FIXTURE_FIELD]: ['OPERATION_ERRORS_FIXTURE.REFUSE.*'] }
+const REFUSED = 'OPERATION_ERRORS_FIXTURE.REFUSE.REFUSED'
+const UNPUBLISHED = 'OPERATION_ERRORS_FIXTURE.ANSWER.UNPUBLISHED'
+const VERDICTS: NonNullable<OperationErrorsOptions['refusalVerdicts']> = {
+  [REFUSED]: 'answeredAsAValueOfTheResult',
+  [UNPUBLISHED]: 'failsTheRequest'
+}
 const REFUSED_TYPE = 'OperationErrorsFixtureRefuseRefusedError'
 
 interface AnswerResult {
@@ -178,9 +183,9 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
 
     pool = new pg.Pool({ connectionString: labUrl })
 
-    // The plugin's options under test: the fixture publishes its refusal by a
-    // pattern and leaves the other readable refusal of the door out. Every
-    // function opts in through the preset unless `optIn` is 'tag'.
+    // The plugin's options under test: the fixture answers one refusal as a
+    // value and lets the other readable refusal of the door fail the request.
+    // Every function opts in through the preset unless `optIn` is 'tag'.
     const build = async (options: OperationErrorsOptions, optIn: 'preset' | 'tag' = 'preset') =>
       makeSchema({
         extends: [PostGraphileAmberPreset],
@@ -196,7 +201,10 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
         (error: unknown) => String(error)
       )
 
-    const { schema, resolvedPreset } = await build({ sqlstates: ['P0001'], codes: PUBLISHED })
+    const { schema, resolvedPreset } = await build({
+      sqlstates: ['P0001'],
+      refusalVerdicts: VERDICTS
+    })
     const mutationFields = schema.getMutationType()?.getFields() ?? {}
     const field = mutationFields[FIXTURE_FIELD]
     assert.ok(field, 'the fixture door is published as a mutation')
@@ -212,14 +220,14 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
     assert.ok(isUnionType(undeclared))
     assert.deepEqual(
       undeclared.getTypes().map((type) => type.name),
-      ['OperationErrorsFixtureUndeclaredPayload'],
-      'a mutation that reaches the refusal without declaring it does not publish it'
+      ['OperationErrorsFixtureUndeclaredPayload', REFUSED_TYPE],
+      'a refusal decided once is a member of every mutation that reaches it'
     )
 
     assert.deepEqual(
       memberNames(mutationFields[TAGGED_IN_FIELD]?.type),
-      ['OperationErrorsFixtureTaggedInPayload'],
-      'a function opted in by its tag and by the preset declares nothing, so publishes nothing'
+      ['OperationErrorsFixtureTaggedInPayload', REFUSED_TYPE],
+      'a function opted in by its tag and by the preset answers the refusal too'
     )
     assert.equal(
       memberNames(mutationFields[TAGGED_OUT_FIELD]?.type),
@@ -325,111 +333,82 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
     // cannot read fails and names the door.
     const unread = await failure({
       sqlstates: ['P0001'],
-      codes: PUBLISHED,
+      refusalVerdicts: VERDICTS,
       failOnUnread: true
     })
     assert.match(unread, new RegExp(`${field!.name}: ${DOOR}\\.answer: dynamic SQL`))
 
-    const gone = await failure({
+    // A raised code no verdict decides fails the build, naming it with every
+    // mutation that raises it; one that is decided is not named.
+    const undecided = await failure({
       sqlstates: ['P0001'],
-      codes: {
-        [FIXTURE_FIELD]: [...PUBLISHED[FIXTURE_FIELD]!, 'OPERATION_ERRORS_FIXTURE.GONE.*'],
-        operationErrorsFixtureGone: ['*']
+      refusalVerdicts: { [REFUSED]: 'answeredAsAValueOfTheResult' }
+    })
+    assert.ok(undecided.includes(`${UNPUBLISHED} (${FIXTURE_FIELD})`), undecided)
+    assert.ok(!undecided.includes(`${REFUSED} (`), undecided)
+    const undecidedEverywhere = await failure({ sqlstates: ['P0001'], refusalVerdicts: {} })
+    for (const mutation of [
+      'refuse',
+      FIXTURE_FIELD,
+      TAGGED_IN_FIELD,
+      'operationErrorsFixtureUndeclared'
+    ]) {
+      assert.ok(
+        undecidedEverywhere.includes(mutation),
+        `${mutation} raises it, so it is named: ${undecidedEverywhere}`
+      )
+    }
+    assert.ok(!undecidedEverywhere.includes(TAGGED_OUT_FIELD), undecidedEverywhere)
+
+    // A verdict about a code no mutation raises fails the build, naming it. A
+    // code is exact: a pattern is the name of no code.
+    const nobodyRaises = await failure({
+      sqlstates: ['P0001'],
+      refusalVerdicts: { ...VERDICTS, 'OPERATION_ERRORS_FIXTURE.GONE.REFUSED': 'failsTheRequest' }
+    })
+    assert.ok(nobodyRaises.includes('OPERATION_ERRORS_FIXTURE.GONE.REFUSED'), nobodyRaises)
+    assert.ok(!nobodyRaises.includes(REFUSED), nobodyRaises)
+    const aPattern = await failure({
+      sqlstates: ['P0001'],
+      refusalVerdicts: {
+        ...VERDICTS,
+        'OPERATION_ERRORS_FIXTURE.REFUSE.*': 'answeredAsAValueOfTheResult'
       }
     })
-    assert.ok(gone.includes(`${FIXTURE_FIELD}: OPERATION_ERRORS_FIXTURE.GONE.*`), gone)
-    assert.ok(gone.includes('operationErrorsFixtureGone'), gone)
-    assert.ok(!gone.includes('REFUSE.*'), gone)
+    assert.ok(aPattern.includes('OPERATION_ERRORS_FIXTURE.REFUSE.*'), aPattern)
 
-    // With `failOnUnraisedErrors: false` a declared code no function raises is
-    // still published -- with the fields of another raise of it, or
-    // `errorCode` alone -- and reported; a pattern with `*` publishes nothing.
-    // The door raises UNLISTED from dynamic SQL the reading cannot follow, so
-    // declaring it answers that refusal as a value.
-    const UNLISTED = 'OPERATION_ERRORS_FIXTURE.ANSWER.UNLISTED'
-    const UNLISTED_TYPE = 'OperationErrorsFixtureAnswerUnlistedError'
-    const unraisedCodes = {
-      [FIXTURE_FIELD]: [...PUBLISHED[FIXTURE_FIELD]!, UNLISTED, 'OPERATION_ERRORS_FIXTURE.GONE.*'],
-      operationErrorsFixtureQuiet: ['OPERATION_ERRORS_FIXTURE.REFUSE.REFUSED']
-    }
+    // The report lists what each mutation answers and what fails the request,
+    // and a build that fails reports first.
     let report: readonly MutationErrorsReport[] = []
-    const lenient = await makeSchema(
+    await makeSchema(
       operationErrorsReportingPreset(
         {
           extends: [PostGraphileAmberPreset],
-          plugins: [
-            OperationErrorsPlugin({
-              sqlstates: ['P0001'],
-              codes: unraisedCodes,
-              failOnUnraisedErrors: false
-            })
-          ],
+          plugins: [OperationErrorsPlugin({ sqlstates: ['P0001'], refusalVerdicts: VERDICTS })],
           pgServices: [makePgService({ pool: pool!, schemas: [MODULE, DOOR] })],
           schema: { defaultBehavior: '+operationErrors' }
         },
         (received) => (report = received)
       )
     )
-    const lenientFields = lenient.schema.getMutationType()?.getFields() ?? {}
-    assert.deepEqual(memberNames(lenientFields[FIXTURE_FIELD]?.type), [
-      payload,
-      REFUSED_TYPE,
-      UNLISTED_TYPE
-    ])
-    assert.deepEqual(memberNames(lenientFields['operationErrorsFixtureQuiet']?.type), [
-      'OperationErrorsFixtureQuietPayload',
-      REFUSED_TYPE
-    ])
-    const unlistedType = lenient.schema.getType(UNLISTED_TYPE)
-    assert.ok(isObjectType(unlistedType))
-    assert.deepEqual(Object.keys(unlistedType.getFields()), ['errorCode'])
-    const lenientRefused = lenient.schema.getType(REFUSED_TYPE)
-    assert.ok(isObjectType(lenientRefused))
-    assert.deepEqual(
-      Object.keys(lenientRefused.getFields()).sort(),
-      ['allowed', 'at', 'attempts', 'errorCode', 'id', 'note'],
-      'an unraised code is the same type as the raise of it elsewhere'
-    )
     const reported = (mutation: string) => report.find((entry) => entry.mutation === mutation)
-    assert.deepEqual(reported(FIXTURE_FIELD)?.unraised, [
-      UNLISTED,
-      'OPERATION_ERRORS_FIXTURE.GONE.*'
-    ])
-    assert.deepEqual(reported(FIXTURE_FIELD)?.published, [
-      'OPERATION_ERRORS_FIXTURE.REFUSE.REFUSED',
-      UNLISTED
-    ])
-    assert.deepEqual(reported('operationErrorsFixtureQuiet')?.unraised, [
-      'OPERATION_ERRORS_FIXTURE.REFUSE.REFUSED'
-    ])
-    const lenientAnswer = (await grafastGraphql({
-      schema: lenient.schema,
-      source: `mutation {
-        answer: ${FIXTURE_FIELD}(input: { pHow: "unlisted", pId: "${ID}" }) {
-          __typename
-          ... on OperationError { errorCode }
-        }
-      }`,
-      resolvedPreset: lenient.resolvedPreset,
-      requestContext: {}
-    })) as { data?: { answer: Record<string, unknown> } | null; errors?: unknown }
-    assert.equal(lenientAnswer.errors, undefined)
-    assert.deepEqual(
-      { ...lenientAnswer.data?.answer },
-      {
-        __typename: UNLISTED_TYPE,
-        errorCode: UNLISTED
-      }
-    )
-    const lenientGone = await failure({
-      sqlstates: ['P0001'],
-      codes: { operationErrorsFixtureGone: ['*'] },
-      failOnUnraisedErrors: false
-    })
-    assert.ok(
-      lenientGone.includes('operationErrorsFixtureGone'),
-      `a key that names no mutation fails the build either way: ${lenientGone}`
-    )
+    assert.deepEqual(reported(FIXTURE_FIELD)?.published, [REFUSED])
+    assert.deepEqual(reported(FIXTURE_FIELD)?.unpublished, [UNPUBLISHED])
+    assert.deepEqual(reported('operationErrorsFixtureUndeclared')?.published, [REFUSED])
+    assert.deepEqual(reported('operationErrorsFixtureQuiet')?.published, [])
+    let reportOfAFailedBuild: readonly MutationErrorsReport[] = []
+    await makeSchema(
+      operationErrorsReportingPreset(
+        {
+          extends: [PostGraphileAmberPreset],
+          plugins: [OperationErrorsPlugin({ sqlstates: ['P0001'], refusalVerdicts: {} })],
+          pgServices: [makePgService({ pool: pool!, schemas: [MODULE, DOOR] })],
+          schema: { defaultBehavior: '+operationErrors' }
+        },
+        (received) => (reportOfAFailedBuild = received)
+      )
+    ).catch(() => undefined)
+    assert.ok(reportOfAFailedBuild.length > 0, 'the report is made before the build fails')
 
     // Without the preset's default the plugin is off: only the function whose
     // tag opts it in answers a union, and it publishes every refusal it may
@@ -468,13 +447,13 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
         errorCode: 'OPERATION_ERRORS_FIXTURE.REFUSE.REFUSED'
       }
     )
-    const offFailure = await build({ sqlstates: ['P0001'], codes: PUBLISHED }, 'tag').then(
+    const offFailure = await build({ sqlstates: ['P0001'], refusalVerdicts: VERDICTS }, 'tag').then(
       () => 'the build went through',
       (error: unknown) => String(error)
     )
     assert.ok(
-      offFailure.includes(FIXTURE_FIELD),
-      `declaring codes of a function that did not opt in fails the build: ${offFailure}`
+      offFailure.includes(UNPUBLISHED),
+      `a verdict about a refusal only a function that did not opt in raises fails the build: ${offFailure}`
     )
 
     const written = await pool.query<{ how: string }>(

@@ -23,8 +23,7 @@ raises the errors, so it cannot fall out of date.
 - [Options](#options)
 - [What the schema gets](#what-the-schema-gets)
 - [The error convention](#the-error-convention)
-- [Choosing what each mutation publishes (`codes`)](#choosing-what-each-mutation-publishes-codes)
-- [Declaring codes the function does not raise (`failOnUnraisedErrors`)](#declaring-codes-the-function-does-not-raise-failonunraisederrors)
+- [Deciding each refusal once (`refusalVerdicts`)](#deciding-each-refusal-once-refusalverdicts)
 - [What could not be read (`failOnUnread`)](#what-could-not-be-read-failonunread)
 - [The report](#the-report)
 - [Renaming the generated types](#renaming-the-generated-types)
@@ -239,17 +238,16 @@ change for its clients.
 
 `OperationErrorsPlugin(options)` takes:
 
-| Option                 | Type                       | Default    | Meaning                                                                                                                                                                        |
-| ---------------------- | -------------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `sqlstates`            | `string[]`                 | (required) | The SQLSTATEs whose errors are answered as values. A trailing `*` matches the rest of the code: `'P0001'` is plain `RAISE EXCEPTION`, `'P0*'` is its class.                    |
-| `codes`                | `Record<string, string[]>` | every code | Per mutation field name, the error codes that mutation publishes. In a pattern `*` matches any run of characters. See [`codes`](#choosing-what-each-mutation-publishes-codes). |
-| `failOnUnraisedErrors` | `boolean`                  | `true`     | Fail the build when a pattern in `codes` matches no error its function may raise. See [below](#declaring-codes-the-function-does-not-raise-failonunraisederrors).              |
-| `failOnUnread`         | `boolean`                  | `false`    | Fail the build when a published mutation's errors could not all be read. See [`failOnUnread`](#what-could-not-be-read-failonunread).                                           |
+| Option            | Type                                                                 | Default             | Meaning                                                                                                                                                     |
+| ----------------- | -------------------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sqlstates`       | `string[]`                                                           | (required)          | The SQLSTATEs whose errors are answered as values. A trailing `*` matches the rest of the code: `'P0001'` is plain `RAISE EXCEPTION`, `'P0*'` is its class. |
+| `refusalVerdicts` | `Record<string, 'answeredAsAValueOfTheResult' \| 'failsTheRequest'>` | every code answered | One verdict per error code for the whole schema. See [`refusalVerdicts`](#deciding-each-refusal-once-refusalverdicts).                                      |
+| `failOnUnread`    | `boolean`                                                            | `false`             | Fail the build when a published mutation's errors could not all be read. See [`failOnUnread`](#what-could-not-be-read-failonunread).                        |
 
 An error is answered as a value only when both its SQLSTATE is listed in
 `sqlstates` and its code is a published member of that mutation's result.
-Anything else — another SQLSTATE, a code the mutation does not publish, a
-native constraint violation — fails the request as it did without the plugin.
+Anything else — another SQLSTATE, a code decided `failsTheRequest`, a native
+constraint violation — fails the request as it did without the plugin.
 
 ```ts
 // Answer every error of the P0 class (raise_exception, no_data_found, …):
@@ -337,75 +335,33 @@ exception when others then
 The answer is "may raise", not "will raise": a call is followed whether or not
 its branch can run.
 
-## Choosing what each mutation publishes (`codes`)
+## Deciding each refusal once (`refusalVerdicts`)
 
-Without `codes`, every opted-in mutation publishes every error of a listed
-SQLSTATE that its function may raise. `codes` narrows that per mutation, by the
-mutation's GraphQL field name:
+Without `refusalVerdicts`, every opted-in mutation publishes every error of a
+listed SQLSTATE that its function may raise. `refusalVerdicts` decides each
+error code once, for the whole schema:
 
 ```ts
 OperationErrorsPlugin({
   sqlstates: ['P0001'],
-  codes: {
-    changeUsername: ['ACCOUNT.CHANGE_USERNAME.*'],
-    transferFunds: ['TRANSFER.INSUFFICIENT_FUNDS', 'TRANSFER.LIMIT.*']
+  refusalVerdicts: {
+    'ACCOUNT.CHANGE_USERNAME.TAKEN': 'answeredAsAValueOfTheResult',
+    'ACCOUNT.CHANGE_USERNAME.TOO_SHORT': 'answeredAsAValueOfTheResult',
+    'TRANSFER.INSUFFICIENT_FUNDS': 'failsTheRequest'
   }
 })
 ```
 
-- A mutation that `codes` does not name publishes nothing: its result is the
-  union of its payload alone, and every error still fails the request.
-- An error a mutation may raise but does not publish fails the request as
-  before; [the report](#the-report) lists it under `unpublished`.
-- A key that names no opted-in mutation fails the build: the mutation was
-  renamed, removed or opted out, and the declaration must follow.
-- A pattern that matches no error the function may raise fails the build too,
-  unless `failOnUnraisedErrors` is `false`.
-
-## Declaring codes the function does not raise (`failOnUnraisedErrors`)
-
-By default a pattern in `codes` that matches no error the function may raise
-fails the build:
-
-```text
-Error: The schema publishes what no mutation of it raises: changeUsername: ACCOUNT.CHANGE_USERNAME.BANNED.
-```
-
-Sometimes the schema should announce an error before the function raises it —
-a planned rule that clients should already handle, or a code the function
-raises in a way the analysis cannot read. Set `failOnUnraisedErrors: false`:
-
-```ts
-OperationErrorsPlugin({
-  sqlstates: ['P0001'],
-  codes: {
-    changeUsername: ['ACCOUNT.CHANGE_USERNAME.*', 'ACCOUNT.CHANGE_USERNAME.BANNED']
-  },
-  failOnUnraisedErrors: false
-})
-```
-
-```graphql
-union ChangeUsernameResult =
-  | ChangeUsernamePayload
-  | AccountChangeUsernameTakenError
-  | AccountChangeUsernameTooShortError
-  | AccountChangeUsernameBannedError
-
-type AccountChangeUsernameBannedError implements OperationError {
-  errorCode: String!
-}
-```
-
-- A pattern without `*` publishes its code. The type has the fields of a raise
-  of the code by another opted-in mutation, if there is one; otherwise
-  `errorCode` alone. When the function does raise it, the error is answered as
-  a value like any other.
-- A pattern with `*` cannot name a code, so when it matches nothing it
-  publishes nothing.
-- Either way the build goes on, and [the report](#the-report) lists the pattern
-  under `unraised`.
-- A key of `codes` that names no mutation still fails the build.
+- `answeredAsAValueOfTheResult` makes the code a member of the result of every
+  opted-in mutation whose function may raise it.
+- `failsTheRequest` leaves the code a failed request, as it was without the
+  plugin; [the report](#the-report) lists it under `unpublished`.
+- A code is exact: `*` is not a pattern.
+- The build fails, naming each code with the mutations that raise it, on an
+  error a mutation may raise under a listed SQLSTATE that has no verdict, and
+  naming each code, on a verdict about a code no opted-in mutation may raise:
+  the function or the code was renamed or removed, and the decision must
+  follow.
 
 ## What could not be read (`failOnUnread`)
 
@@ -443,24 +399,22 @@ await makeSchema(operationErrorsReportingPreset(preset, (received) => (report = 
     "function": "app.change_username",
     "published": ["ACCOUNT.CHANGE_USERNAME.TAKEN", "ACCOUNT.CHANGE_USERNAME.TOO_SHORT"],
     "unpublished": [],
-    "unread": [],
-    "unraised": []
+    "unread": []
   }
 ]
 ```
 
-| Field         | Meaning                                                                                        |
-| ------------- | ---------------------------------------------------------------------------------------------- |
-| `mutation`    | The mutation's field name.                                                                     |
-| `function`    | The function behind it, `schema.name`.                                                         |
-| `published`   | The codes that are members of its result.                                                      |
-| `unpublished` | Codes its function may raise under a listed SQLSTATE that `codes` leaves out: they still fail. |
-| `unread`      | What the analysis could not follow (see `failOnUnread`).                                       |
-| `unraised`    | Patterns in `codes` for it that match nothing its function may raise.                          |
+| Field         | Meaning                                                                                         |
+| ------------- | ----------------------------------------------------------------------------------------------- |
+| `mutation`    | The mutation's field name.                                                                      |
+| `function`    | The function behind it, `schema.name`.                                                          |
+| `published`   | The codes that are members of its result.                                                       |
+| `unpublished` | Codes its function may raise under a listed SQLSTATE that it does not publish: they still fail. |
+| `unread`      | What the analysis could not follow (see `failOnUnread`).                                        |
 
 The preset sets the schema option `operationErrorsReport`; setting that option
 yourself does the same. The report is handed over before the build checks
-`codes` and `failOnUnread`, so a build that fails still reports.
+`refusalVerdicts` and `failOnUnread`, so a build that fails still reports.
 
 ## Renaming the generated types
 
@@ -500,8 +454,7 @@ const ShortErrorNamesPlugin: GraphileConfig.Plugin = {
 - Only `plpgsql` and `sql` bodies are read; a function in another language has
   no body to parse, and what it raises is not found.
 - What cannot be read statically (dynamic SQL, computed messages or `DETAIL`
-  keys) is reported, not guessed; publish such a code explicitly with
-  `failOnUnraisedErrors: false`.
+  keys) is reported, not guessed, and it is not a code a verdict can decide.
 - The catalog is read once per build, in one transaction with an empty
   `search_path`, as the role introspection runs under
   (`pgSettingsForIntrospection`): the role must be able to read the function
