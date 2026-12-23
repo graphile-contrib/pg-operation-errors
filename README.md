@@ -193,7 +193,19 @@ import { OperationErrorsPlugin } from '@graphile-contrib/pg-operation-errors'
 
 const preset: GraphileConfig.Preset = {
   extends: [PostGraphileAmberPreset],
-  plugins: [OperationErrorsPlugin({ sqlstates: ['P0001'] })],
+  plugins: [
+    OperationErrorsPlugin({
+      sqlstates: ['P0001'],
+      // What to do with what the reading could not follow, per reason (see
+      // "What could not be read").
+      unreadVerdicts: {
+        codeNotALiteral: 'failsTheBuild',
+        textNotRead: 'failsTheBuild',
+        detailKeysNotLiterals: 'staysUnread',
+        dynamicSql: 'staysUnread'
+      }
+    })
+  ],
   pgServices: [makePgService({ connectionString: process.env.DATABASE_URL, schemas: ['app'] })]
 }
 
@@ -242,7 +254,7 @@ change for its clients.
 | ----------------- | -------------------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sqlstates`       | `string[]`                                                           | (required)          | The SQLSTATEs whose errors are answered as values. A trailing `*` matches the rest of the code: `'P0001'` is plain `RAISE EXCEPTION`, `'P0*'` is its class. |
 | `refusalVerdicts` | `Record<string, 'answeredAsAValueOfTheResult' \| 'failsTheRequest'>` | every code answered | One verdict per error code for the whole schema. See [`refusalVerdicts`](#deciding-each-refusal-once-refusalverdicts).                                      |
-| `unreadVerdicts`  | `Record<UnreadReason, 'failsTheBuild' \| 'staysUnread'>`             | nothing fails       | One verdict for every reason the reading may stop. See [`unreadVerdicts`](#what-could-not-be-read-unreadverdicts).                                          |
+| `unreadVerdicts`  | `Record<UnreadReason, 'failsTheBuild' \| 'staysUnread'>`             | (required)          | One verdict for every reason the reading may stop. See [`unreadVerdicts`](#what-could-not-be-read-unreadverdicts).                                          |
 
 An error is answered as a value only when both its SQLSTATE is listed in
 `sqlstates` and its code is a published member of that mutation's result.
@@ -251,10 +263,10 @@ constraint violation — fails the request as it did without the plugin.
 
 ```ts
 // Answer every error of the P0 class (raise_exception, no_data_found, …):
-OperationErrorsPlugin({ sqlstates: ['P0*'] })
+OperationErrorsPlugin({ sqlstates: ['P0*'], unreadVerdicts })
 
 // Answer plain RAISE EXCEPTION and a custom SQLSTATE used for business rules:
-OperationErrorsPlugin({ sqlstates: ['P0001', 'BR001'] })
+OperationErrorsPlugin({ sqlstates: ['P0001', 'BR001'], unreadVerdicts })
 ```
 
 ## What the schema gets
@@ -346,6 +358,7 @@ error code once, for the whole schema:
 ```ts
 OperationErrorsPlugin({
   sqlstates: ['P0001'],
+  unreadVerdicts,
   refusalVerdicts: {
     'ACCOUNT.CHANGE_USERNAME.TAKEN': 'answeredAsAValueOfTheResult',
     'ACCOUNT.CHANGE_USERNAME.TOO_SHORT': 'answeredAsAValueOfTheResult',
@@ -385,9 +398,10 @@ reason code (`codeNotALiteral`, `textNotRead`, `detailKeysNotLiterals`,
 `unreadVerdicts` judges them, one verdict for every reason: `failsTheBuild` fails
 the build on an unread stretch of that reason, naming the mutation and the
 routine; `staysUnread` leaves it in the report. The record names every reason,
-so a reason a later version adds does not compile until it is judged, and a
-caller that is not type-checked fails the build on a reason its record lacks.
-Left out, nothing unread fails. The words are only the message:
+so a reason a later version adds does not compile until it is judged. The
+option is required: a caller that is not type-checked and leaves it out, or
+leaves a reason out, gets an error from `OperationErrorsPlugin(...)` naming the
+missing reasons, before any schema is built. The words are only the message:
 
 ```ts
 OperationErrorsPlugin({

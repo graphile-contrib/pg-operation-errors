@@ -190,6 +190,12 @@ const TAGGED_IN_FIELD = 'operationErrorsFixtureTaggedIn'
 const TAGGED_OUT_FIELD = 'operationErrorsFixtureTaggedOut'
 const REFUSED = 'OPERATION_ERRORS_FIXTURE.REFUSE.REFUSED'
 const UNPUBLISHED = 'OPERATION_ERRORS_FIXTURE.ANSWER.UNPUBLISHED'
+const STAYS_UNREAD: OperationErrorsOptions['unreadVerdicts'] = {
+  codeNotALiteral: 'staysUnread',
+  textNotRead: 'staysUnread',
+  detailKeysNotLiterals: 'staysUnread',
+  dynamicSql: 'staysUnread'
+}
 const VERDICTS: NonNullable<OperationErrorsOptions['refusalVerdicts']> = {
   [REFUSED]: 'answeredAsAValueOfTheResult',
   [UNPUBLISHED]: 'failsTheRequest',
@@ -264,6 +270,7 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
 
     const { schema, resolvedPreset } = await build({
       sqlstates: ['P0001'],
+      unreadVerdicts: STAYS_UNREAD,
       refusalVerdicts: VERDICTS
     })
     const mutationFields = schema.getMutationType()?.getFields() ?? {}
@@ -416,39 +423,42 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
     const nothingFails = await failure({
       sqlstates: ['P0001'],
       refusalVerdicts: VERDICTS,
-      unreadVerdicts: {
-        codeNotALiteral: 'staysUnread',
-        textNotRead: 'staysUnread',
-        detailKeysNotLiterals: 'staysUnread',
-        dynamicSql: 'staysUnread'
-      }
+      unreadVerdicts: STAYS_UNREAD
     })
     assert.equal(nothingFails, 'the build went through')
-    const withoutOption = await failure({ sqlstates: ['P0001'], refusalVerdicts: VERDICTS })
-    assert.equal(
+    // The verdicts are required. A caller that is not type-checked and leaves
+    // them out, or leaves one reason out, is told what is missing before any
+    // schema is built.
+    const withoutOption = await failure({
+      sqlstates: ['P0001'],
+      refusalVerdicts: VERDICTS
+    } as never)
+    assert.match(
       withoutOption,
-      'the build went through',
-      'no verdicts on what is unread judge nothing'
+      /unreadVerdicts.*missing: codeNotALiteral, textNotRead, detailKeysNotLiterals, dynamicSql/
     )
-    // A reason the record does not name -- one the plugin adds later, for a
-    // caller that is not type-checked -- fails the build until it is judged.
     const { codeNotALiteral: _judged, ...withoutOneReason } = everyReasonFails
     const forgotten = await failure({
       sqlstates: ['P0001'],
       refusalVerdicts: VERDICTS,
       unreadVerdicts: { ...withoutOneReason, dynamicSql: 'staysUnread' } as never
     })
-    assert.match(forgotten, /operationErrorsFixtureComputedCode/)
+    assert.match(forgotten, /unreadVerdicts.*missing: codeNotALiteral\b/)
 
     // A raised code no verdict decides fails the build, naming it with every
     // mutation that raises it; one that is decided is not named.
     const undecided = await failure({
       sqlstates: ['P0001'],
+      unreadVerdicts: STAYS_UNREAD,
       refusalVerdicts: { [REFUSED]: 'answeredAsAValueOfTheResult' }
     })
     assert.ok(undecided.includes(`${UNPUBLISHED} (${FIXTURE_FIELD})`), undecided)
     assert.ok(!undecided.includes(`${REFUSED} (`), undecided)
-    const undecidedEverywhere = await failure({ sqlstates: ['P0001'], refusalVerdicts: {} })
+    const undecidedEverywhere = await failure({
+      sqlstates: ['P0001'],
+      unreadVerdicts: STAYS_UNREAD,
+      refusalVerdicts: {}
+    })
     for (const mutation of [
       'refuse',
       FIXTURE_FIELD,
@@ -467,11 +477,16 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
     // the plugin was made changes nothing.
     const inherited = await failure({
       sqlstates: ['P0001'],
+      unreadVerdicts: STAYS_UNREAD,
       refusalVerdicts: Object.create(VERDICTS) as typeof VERDICTS
     })
     assert.ok(inherited.includes(`${REFUSED} (`), `an inherited entry is no verdict: ${inherited}`)
     const live: Record<string, 'answeredAsAValueOfTheResult' | 'failsTheRequest'> = { ...VERDICTS }
-    const copied = OperationErrorsPlugin({ sqlstates: ['P0001'], refusalVerdicts: live })
+    const copied = OperationErrorsPlugin({
+      sqlstates: ['P0001'],
+      unreadVerdicts: STAYS_UNREAD,
+      refusalVerdicts: live
+    })
     delete live[UNPUBLISHED]
     const afterwards = await makeSchema({
       extends: [PostGraphileAmberPreset],
@@ -488,12 +503,14 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
     // code is exact: a pattern is the name of no code.
     const nobodyRaises = await failure({
       sqlstates: ['P0001'],
+      unreadVerdicts: STAYS_UNREAD,
       refusalVerdicts: { ...VERDICTS, 'OPERATION_ERRORS_FIXTURE.GONE.REFUSED': 'failsTheRequest' }
     })
     assert.ok(nobodyRaises.includes('OPERATION_ERRORS_FIXTURE.GONE.REFUSED'), nobodyRaises)
     assert.ok(!nobodyRaises.includes(REFUSED), nobodyRaises)
     const aPattern = await failure({
       sqlstates: ['P0001'],
+      unreadVerdicts: STAYS_UNREAD,
       refusalVerdicts: {
         ...VERDICTS,
         'OPERATION_ERRORS_FIXTURE.REFUSE.*': 'answeredAsAValueOfTheResult'
@@ -508,7 +525,13 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
       operationErrorsReportingPreset(
         {
           extends: [PostGraphileAmberPreset],
-          plugins: [OperationErrorsPlugin({ sqlstates: ['P0001'], refusalVerdicts: VERDICTS })],
+          plugins: [
+            OperationErrorsPlugin({
+              sqlstates: ['P0001'],
+              unreadVerdicts: STAYS_UNREAD,
+              refusalVerdicts: VERDICTS
+            })
+          ],
           pgServices: [makePgService({ pool: pool!, schemas: [MODULE, DOOR] })],
           schema: { defaultBehavior: '+operationErrors' }
         },
@@ -548,7 +571,13 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
       operationErrorsReportingPreset(
         {
           extends: [PostGraphileAmberPreset],
-          plugins: [OperationErrorsPlugin({ sqlstates: ['P0001'], refusalVerdicts: {} })],
+          plugins: [
+            OperationErrorsPlugin({
+              sqlstates: ['P0001'],
+              unreadVerdicts: STAYS_UNREAD,
+              refusalVerdicts: {}
+            })
+          ],
           pgServices: [makePgService({ pool: pool!, schemas: [MODULE, DOOR] })],
           schema: { defaultBehavior: '+operationErrors' }
         },
@@ -587,7 +616,11 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
           entry.kind === 'tableWrite' && entry.table === `${MODULE}.guarded`
       )
     const guardedReport = tableMutations(
-      await reportOf({ sqlstates: ['P0001'], refusalVerdicts: VERDICTS })
+      await reportOf({
+        sqlstates: ['P0001'],
+        unreadVerdicts: STAYS_UNREAD,
+        refusalVerdicts: VERDICTS
+      })
     )
     assert.deepEqual(
       [...new Set(guardedReport.map((entry) => entry.event))].sort(),
@@ -601,13 +634,16 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
         `${entry.mutation} lists what its write may raise`
       )
     }
-    const noVerdicts = tableMutations(await reportOf({ sqlstates: ['P0001'] }))
+    const noVerdicts = tableMutations(
+      await reportOf({ sqlstates: ['P0001'], unreadVerdicts: STAYS_UNREAD })
+    )
     assert.ok(
       noVerdicts.length > 0,
       'a schema without verdicts reports them too, and nothing fails'
     )
     const tableUndecided = await failure({
       sqlstates: ['P0001'],
+      unreadVerdicts: STAYS_UNREAD,
       refusalVerdicts: Object.fromEntries(
         Object.entries(VERDICTS).filter(([code]) => code !== GUARDED)
       )
@@ -616,6 +652,7 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
     assert.ok(tableUndecided.includes('createGuarded'), tableUndecided)
     const promisesNothing = await failure({
       sqlstates: ['P0001'],
+      unreadVerdicts: STAYS_UNREAD,
       refusalVerdicts: { ...VERDICTS, [GUARDED]: 'answeredAsAValueOfTheResult' }
     })
     assert.ok(promisesNothing.includes(GUARDED), promisesNothing)
@@ -655,7 +692,7 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
     // Without the preset's default the plugin is off: only the function whose
     // tag opts it in answers a union, and it publishes every refusal it may
     // raise, answered as a value.
-    const tagged = await build({ sqlstates: ['P0001'] }, 'tag')
+    const tagged = await build({ sqlstates: ['P0001'], unreadVerdicts: STAYS_UNREAD }, 'tag')
     const taggedFields = tagged.schema.getMutationType()?.getFields() ?? {}
     assert.equal(
       memberNames(taggedFields[FIXTURE_FIELD]?.type),
@@ -689,7 +726,10 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
         errorCode: 'OPERATION_ERRORS_FIXTURE.REFUSE.REFUSED'
       }
     )
-    const offFailure = await build({ sqlstates: ['P0001'], refusalVerdicts: VERDICTS }, 'tag').then(
+    const offFailure = await build(
+      { sqlstates: ['P0001'], unreadVerdicts: STAYS_UNREAD, refusalVerdicts: VERDICTS },
+      'tag'
+    ).then(
       () => 'the build went through',
       (error: unknown) => String(error)
     )
