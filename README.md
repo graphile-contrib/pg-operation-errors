@@ -304,7 +304,9 @@ perform public.raise_exception('ACCOUNT.CHANGE_USERNAME.TAKEN',
 - The message is the code: upper-case segments joined by dots, matching
   `[A-Z][A-Z0-9_]*(\.[A-Z0-9_]+)+`. A message that is not a code is not an
   error of the convention and is not published.
-- The SQLSTATE is the `ERRCODE` named, or `P0001` when none is.
+- The SQLSTATE is the `ERRCODE` named, or `P0001` when none is. A mutation sees
+  the SQLSTATEs of the raises its own function reaches: the same code raised as
+  a defect elsewhere does not change how this mutation answers it.
 - The `DETAIL` is `jsonb_build_object('key', value, …)::text`, optionally
   wrapped in `jsonb_strip_nulls`. Its keys become the error type's fields.
 - `public.raise_exception(code [, detail])` is read as a raise with that message
@@ -357,6 +359,14 @@ OperationErrorsPlugin({
 - `failsTheRequest` leaves the code a failed request, as it was without the
   plugin; [the report](#the-report) lists it under `unpublished`.
 - A code is exact: `*` is not a pattern.
+- A mutation of a table (create, update, delete) is not a function-backed
+  mutation and answers no value: it keeps its payload, and what its write may
+  raise (its triggers and cascades, and what they reach) is in
+  [the report](#the-report) as `raised`. The verdicts judge those codes too:
+  a code only table mutations raise needs a verdict, and it must be
+  `failsTheRequest`; `answeredAsAValueOfTheResult` on such a code fails the
+  build, naming it, because nobody would receive it. A code a function mutation
+  raises too keeps its verdict, and the table mutation fails the request.
 - The build fails, naming each code with the mutations that raise it, on an
   error a mutation may raise under a listed SQLSTATE that has no verdict, and
   naming each code, on a verdict about a code no opted-in mutation may raise:
@@ -368,8 +378,10 @@ OperationErrorsPlugin({
 Some raises cannot be read statically: dynamic SQL (`EXECUTE`), a message that
 is not a literal, a `DETAIL` whose keys are not literals, a body the parser
 refuses. They are never silently dropped: each is recorded, with the function it
-stands in, in [the report](#the-report) under `unread`. With
-`failOnUnread: true` the build fails instead:
+stands in, in [the report](#the-report) under `unread`, as the routine and a
+reason code (`codeNotALiteral`, `textNotRead`, `detailKeysNotLiterals`,
+`dynamicSql`) to compare, never the words. With `failOnUnread: true` the build
+fails instead, and the words are only the message:
 
 ```text
 Error: The errors of 1 mutation path(s) could not be read, so their results would be short of members:
@@ -395,14 +407,27 @@ await makeSchema(operationErrorsReportingPreset(preset, (received) => (report = 
 ```json
 [
   {
+    "kind": "function",
     "mutation": "changeUsername",
     "function": "app.change_username",
     "published": ["ACCOUNT.CHANGE_USERNAME.TAKEN", "ACCOUNT.CHANGE_USERNAME.TOO_SHORT"],
     "unpublished": [],
     "unread": []
+  },
+  {
+    "kind": "tableWrite",
+    "mutation": "updateAccount",
+    "table": "app.account",
+    "event": "update",
+    "raised": ["ACCOUNT.GUARD.REFUSED"],
+    "unread": [{ "routine": "app.guard", "reason": "dynamicSql" }]
   }
 ]
 ```
+
+An entry is one of two kinds, told apart by `kind`.
+
+A function mutation (`kind: 'function'`):
 
 | Field         | Meaning                                                                                         |
 | ------------- | ----------------------------------------------------------------------------------------------- |
@@ -410,7 +435,17 @@ await makeSchema(operationErrorsReportingPreset(preset, (received) => (report = 
 | `function`    | The function behind it, `schema.name`.                                                          |
 | `published`   | The codes that are members of its result.                                                       |
 | `unpublished` | Codes its function may raise under a listed SQLSTATE that it does not publish: they still fail. |
-| `unread`      | What the analysis could not follow (see `failOnUnread`).                                        |
+| `unread`      | What the analysis could not follow, each `{ routine, reason }` (see `failOnUnread`).            |
+
+A table mutation (`kind: 'tableWrite'`), which answers no value:
+
+| Field      | Meaning                                                                                                |
+| ---------- | ------------------------------------------------------------------------------------------------------ |
+| `mutation` | The mutation's field name.                                                                             |
+| `table`    | The table it writes, `schema.name`.                                                                    |
+| `event`    | The write it makes: `insert`, `update` or `delete`.                                                    |
+| `raised`   | Codes its write may raise (triggers, cascades and what they reach) under a listed SQLSTATE: they fail. |
+| `unread`   | What the analysis could not follow, each `{ routine, reason }` (see `failOnUnread`).                   |
 
 The preset sets the schema option `operationErrorsReport`; setting that option
 yourself does the same. The report is handed over before the build checks

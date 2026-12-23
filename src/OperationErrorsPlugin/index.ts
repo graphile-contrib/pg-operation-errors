@@ -6,8 +6,27 @@ import { EXPORTABLE } from 'graphile-build'
 import type { PgCodec, PgResource } from '@dataplan/pg'
 import { DEFAULT_ACCEPT_FLAGS, Step, TRAP_ERROR, type ExecutionDetails } from 'grafast'
 import type { GraphQLObjectType, GraphQLOutputType } from 'graphql'
-import { analyzeCatalog, type ErrorAnalysis, type OperationError } from './analyze.ts'
+import {
+  analyzeCatalog,
+  TABLE_WRITES,
+  type ErrorAnalysis,
+  type OperationError,
+  type OperationErrors,
+  type TableWrite,
+  type Unread,
+  type UnreadReason
+} from './analyze.ts'
 import { loadCatalog } from './catalog.ts'
+
+export type { TableWrite, Unread, UnreadReason }
+
+// The words of the build's failure for each reason; a caller compares the code.
+const UNREAD_TEXT: Readonly<Record<UnreadReason, string>> = {
+  codeNotALiteral: 'an error whose code is not a literal of the convention',
+  textNotRead: 'a text the parser does not read',
+  detailKeysNotLiterals: 'a DETAIL whose keys are not literals',
+  dynamicSql: 'dynamic SQL'
+}
 
 export type RefusalVerdict = 'answeredAsAValueOfTheResult' | 'failsTheRequest'
 
@@ -38,7 +57,11 @@ declare global {
       // the schema answers as values.
       operationErrors?: readonly OperationError[]
       // What the reading of the function's errors could not follow.
-      operationErrorsUnread?: readonly string[]
+      operationErrorsUnread?: readonly Unread[]
+      // On a table: the errors each write of it (a table mutation) may raise
+      // of the SQLSTATEs the schema answers as values, and what could not be
+      // followed.
+      operationErrorsOfWrites?: Readonly<Partial<Record<TableWrite, OperationErrors>>>
     }
   }
   namespace GraphileBuild {
@@ -58,8 +81,9 @@ declare global {
   }
 }
 
-// One mutation as the report shows it.
-export type MutationErrorsReport = {
+// A mutation of a function as the report shows it.
+export type FunctionMutationReport = {
+  kind: 'function'
   mutation: string
   // The database function behind it, `schema.name`.
   function: string
@@ -68,9 +92,29 @@ export type MutationErrorsReport = {
   // The codes its function may raise under a listed SQLSTATE that it does not
   // publish: each fails the request.
   unpublished: readonly string[]
-  // What the reading of its function could not follow.
-  unread: readonly string[]
+  // What the reading of its function could not follow, each with the routine
+  // it stands in and the reason as a code (`UnreadReason`).
+  unread: readonly Unread[]
 }
+
+// A mutation of a table as the report shows it: it answers no value, so what
+// its write may raise fails the request.
+export type TableMutationReport = {
+  kind: 'tableWrite'
+  mutation: string
+  // The table it writes, `schema.name`.
+  table: string
+  // The write it makes.
+  event: TableWrite
+  // The codes its write may raise (its triggers and cascades, and what they
+  // reach) under a listed SQLSTATE: each fails the request.
+  raised: readonly string[]
+  // What the reading of its write could not follow.
+  unread: readonly Unread[]
+}
+
+// One mutation as the report shows it.
+export type MutationErrorsReport = FunctionMutationReport | TableMutationReport
 
 // The schema's preset with the report handed to `receive`.
 export const operationErrorsReportingPreset = (
@@ -162,6 +206,12 @@ const OperationOutcomeStep = EXPORTABLE(
  */
 export function OperationErrorsPlugin(options: OperationErrorsOptions): GraphileConfig.Plugin {
   const sqlstates = [...options.sqlstates]
+  // Copied once: a code is looked up in the copy, so what the record inherits
+  // is no verdict and a record changed afterwards changes nothing.
+  const verdicts: ReadonlyMap<string, RefusalVerdict> | undefined =
+    options.refusalVerdicts === undefined
+      ? undefined
+      : new Map(Object.entries(options.refusalVerdicts))
   return {
     name: 'OperationErrorsPlugin',
     after: ['PgCustomTypeFieldPlugin'],
@@ -199,6 +249,27 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
           const state = info.state as GatherState
           const analyses = state.operationErrors ?? (state.operationErrors = new Map())
           analyses.set(event.serviceName, await analyzeCatalog(catalog))
+        },
+        pgTables_PgResourceOptions(info, event) {
+          const { pgClass, resourceOptions, serviceName } = event
+          const schema = pgClass.getNamespace()?.nspname
+          const analysis = (info.state as GatherState).operationErrors?.get(serviceName)
+          if (schema === undefined || analysis === undefined) return
+          const writes: Partial<Record<TableWrite, OperationErrors>> = {}
+          for (const write of TABLE_WRITES) {
+            const found = analysis.errorsOfWrite(`${schema}.${pgClass.relname}`, write)
+            if (found === null) continue
+            writes[write] = {
+              errors: found.errors.filter((error) =>
+                error.sqlstates.some((sqlstate) => matches(sqlstates, sqlstate))
+              ),
+              unread: found.unread
+            }
+          }
+          resourceOptions.extensions = {
+            ...resourceOptions.extensions,
+            operationErrorsOfWrites: writes
+          }
         },
         pgProcedures_PgResourceOptions(info, event) {
           const { pgProc, resourceOptions, serviceName } = event
@@ -271,67 +342,17 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
           // What each mutation publishes of what its function may raise: the
           // codes decided `answeredAsAValueOfTheResult`, or every one without
           // verdicts.
-          const verdicts = options.refusalVerdicts
           const publishedOf = new Map<string, readonly OperationError[]>()
-          const raisedBy = new Map<string, string[]>()
           for (const { resource, fieldName } of mutations) {
             const raised = resource.extensions?.operationErrors ?? []
-            for (const error of raised) {
-              raisedBy.set(error.code, [...(raisedBy.get(error.code) ?? []), fieldName])
-            }
             publishedOf.set(
               fieldName,
               verdicts === undefined
                 ? raised
-                : raised.filter((error) => verdicts[error.code] === 'answeredAsAValueOfTheResult')
+                : raised.filter(
+                    (error) => verdicts.get(error.code) === 'answeredAsAValueOfTheResult'
+                  )
             )
-          }
-          build.options.operationErrorsReport?.(
-            mutations.map(({ resource, fieldName }) => {
-              const published = new Set(
-                (publishedOf.get(fieldName) ?? []).map((error) => error.code)
-              )
-              const pg = resource.extensions?.pg
-              return {
-                mutation: fieldName,
-                function: `${pg?.schemaName ?? ''}.${pg?.name ?? ''}`,
-                published: [...published],
-                unpublished: (resource.extensions?.operationErrors ?? [])
-                  .map((error) => error.code)
-                  .filter((code) => !published.has(code)),
-                unread: resource.extensions?.operationErrorsUnread ?? []
-              }
-            })
-          )
-          if (verdicts !== undefined) {
-            const undecided = [...raisedBy].filter(([code]) => verdicts[code] === undefined)
-            const ofNobody = Object.keys(verdicts).filter((code) => !raisedBy.has(code))
-            const problems = [
-              undecided.length > 0
-                ? `no verdict decides the refusals ${undecided
-                    .map(([code, fields]) => `${code} (${fields.join(', ')})`)
-                    .join('; ')}`
-                : '',
-              ofNobody.length > 0
-                ? `a verdict is about refusals no mutation raises: ${ofNobody.join(', ')}`
-                : ''
-            ].filter((problem) => problem !== '')
-            if (problems.length > 0) {
-              throw new Error(`The refusals of the schema: ${problems.join('; ')}.`)
-            }
-          }
-
-          if (options.failOnUnread === true) {
-            const unread = mutations.flatMap(({ resource, fieldName }) =>
-              (resource.extensions?.operationErrorsUnread ?? []).map(
-                (reason) => `  ${fieldName}: ${reason}`
-              )
-            )
-            if (unread.length > 0) {
-              throw new Error(
-                `The errors of ${unread.length} mutation path(s) could not be read, so their results would be short of members:\n${unread.join('\n')}`
-              )
-            }
           }
 
           build.registerInterfaceType(
@@ -492,14 +513,135 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
         },
         GraphQLObjectType_fields_field(field, build, context) {
           if (!context.scope.isRootMutation) return field
+          const scope = context.scope
+          const event: TableWrite | undefined = scope.isPgCreateMutation
+            ? 'insert'
+            : scope.isPgUpdateMutation
+              ? 'update'
+              : scope.isPgDeleteMutation
+                ? 'delete'
+                : undefined
+          if (event !== undefined && scope.pgFieldResource !== undefined) {
+            // A table mutation answers no value: it is only judged and reported.
+            const written = TABLE_MUTATIONS.get(build) ?? []
+            written.push({ resource: scope.pgFieldResource, fieldName: scope.fieldName, event })
+            TABLE_MUTATIONS.set(build, written)
+            return field
+          }
           const resultTypeName = build.inflection.operationResultType(context.scope.fieldName)
           const isResult = mutationResources(build).some(
             (mutation) => mutation.fieldName === context.scope.fieldName
           )
           if (!isResult) return field
           return { ...field, type: build.getOutputTypeByName(resultTypeName) }
+        },
+        // Every mutation field is known: the report, then the verdicts.
+        finalize(schema, build) {
+          judgeAndReport(build, verdicts, options.failOnUnread === true)
+          return schema
         }
       }
+    }
+  }
+}
+
+type TableMutation = {
+  resource: PgResource<any, any, any, any, any>
+  fieldName: string
+  event: TableWrite
+}
+
+const TABLE_MUTATIONS = new WeakMap<object, TableMutation[]>()
+
+// What every mutation of the schema -- of a function, then of a table -- may
+// raise and publishes, handed to the report; then the build is held to the
+// verdicts and to `failOnUnread`.
+function judgeAndReport(
+  build: GraphileBuild.Build,
+  verdicts: ReadonlyMap<string, RefusalVerdict> | undefined,
+  failOnUnread: boolean
+): void {
+  const functions = mutationResources(build)
+  const tables = TABLE_MUTATIONS.get(build) ?? []
+  if (functions.length === 0 && tables.length === 0) return
+  const entries: MutationErrorsReport[] = []
+  for (const { resource, fieldName } of functions) {
+    const raised = (resource.extensions?.operationErrors ?? []).map((error) => error.code)
+    const published = raised.filter(
+      (code) => verdicts === undefined || verdicts.get(code) === 'answeredAsAValueOfTheResult'
+    )
+    const pg = resource.extensions?.pg
+    entries.push({
+      kind: 'function',
+      mutation: fieldName,
+      function: `${pg?.schemaName ?? ''}.${pg?.name ?? ''}`,
+      published,
+      unpublished: raised.filter((code) => !published.includes(code)),
+      unread: resource.extensions?.operationErrorsUnread ?? []
+    })
+  }
+  for (const { resource, fieldName, event } of tables) {
+    const write = resource.extensions?.operationErrorsOfWrites?.[event]
+    const pg = resource.extensions?.pg
+    const raised = (write?.errors ?? []).map((error) => error.code)
+    entries.push({
+      kind: 'tableWrite',
+      mutation: fieldName,
+      table: `${pg?.schemaName ?? ''}.${pg?.name ?? ''}`,
+      event,
+      raised,
+      unread: write?.unread ?? []
+    })
+  }
+  build.options.operationErrorsReport?.(entries)
+  if (verdicts !== undefined) {
+    const raisedBy = new Map<string, { functions: string[]; tables: string[] }>()
+    for (const entry of entries) {
+      const codes =
+        entry.kind === 'function' ? [...entry.published, ...entry.unpublished] : entry.raised
+      for (const code of codes) {
+        const holder = raisedBy.get(code) ?? { functions: [], tables: [] }
+        holder[entry.kind === 'function' ? 'functions' : 'tables'].push(entry.mutation)
+        raisedBy.set(code, holder)
+      }
+    }
+    const named = (code: string) => {
+      const { functions: byFunctions, tables: byTables } = raisedBy.get(code)!
+      return `${code} (${[...byFunctions, ...byTables].join(', ')})`
+    }
+    const undecided = [...raisedBy.keys()].filter((code) => !verdicts.has(code))
+    const ofNobody = [...verdicts.keys()].filter((code) => !raisedBy.has(code))
+    // A table mutation answers no value, so a code only table mutations raise
+    // cannot be answered as one.
+    const promisesNothing = [...raisedBy]
+      .filter(
+        ([code, holder]) =>
+          verdicts.get(code) === 'answeredAsAValueOfTheResult' && holder.functions.length === 0
+      )
+      .map(([code]) => code)
+    const problems = [
+      undecided.length > 0
+        ? `no verdict decides the refusals ${undecided.map(named).join('; ')}`
+        : '',
+      ofNobody.length > 0
+        ? `a verdict is about refusals no mutation raises: ${ofNobody.join(', ')}`
+        : '',
+      promisesNothing.length > 0
+        ? `the refusals ${promisesNothing.map(named).join('; ')} are decided to be answered as a value, but only table mutations raise them and a table mutation answers no value`
+        : ''
+    ].filter((problem) => problem !== '')
+    if (problems.length > 0) {
+      throw new Error(`The refusals of the schema: ${problems.join('; ')}.`)
+    }
+  }
+  if (failOnUnread) {
+    const unread = entries.flatMap(({ mutation, unread: reasons }) =>
+      reasons.map(({ routine, reason }) => `  ${mutation}: ${routine}: ${UNREAD_TEXT[reason]}`)
+    )
+    if (unread.length > 0) {
+      throw new Error(
+        `The errors of ${unread.length} mutation path(s) could not be read, so their results would be short of members:\n${unread.join('\n')}`
+      )
     }
   }
 }

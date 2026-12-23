@@ -84,7 +84,8 @@ export type Catalog = {
 // it is listed.
 export type OperationError = {
   code: string
-  // More than one when the same code is raised under different SQLSTATEs.
+  // The SQLSTATEs the code is raised under by the raises the function reaches:
+  // more than one when it reaches the same code raised under different ones.
   sqlstates: string[]
   // The keys of the jsonb `DETAIL`, each with the kind of its value: null when
   // the raises disagree or the value's type cannot be read.
@@ -94,11 +95,18 @@ export type OperationError = {
   detailOpen: boolean
 }
 
+// Why the reading could not follow a stretch of a routine, by a code the
+// caller can compare, never by its wording.
+export type UnreadReason =
+  'codeNotALiteral' | 'textNotRead' | 'detailKeysNotLiterals' | 'dynamicSql'
+
+// One thing the reading could not follow, in the routine it stands in
+// (`schema.name`): the routine may answer with codes `errors` does not list.
+export type Unread = { routine: string; reason: UnreadReason }
+
 export type OperationErrors = {
   errors: OperationError[]
-  // What the reading could not follow, each named with the routine it stands
-  // in: the routine may answer with codes `errors` does not list.
-  unread: string[]
+  unread: Unread[]
 }
 
 type DetailShape =
@@ -123,7 +131,7 @@ type Block = { body: Scope; handlers: Handler[] }
 // block, a block's statements, or one handler's.
 type Scope = {
   raises: RaiseSite[]
-  unread: string[]
+  unread: UnreadReason[]
   references: Reference[]
   writes: Write[]
   blocks: Block[]
@@ -165,9 +173,6 @@ const TYPE_SPELLINGS: Record<string, string> = {
   bool: 'boolean',
   varchar: 'character varying'
 }
-const UNREAD_CODE = 'an error whose code is not a literal of the convention'
-const UNREAD_TEXT = 'a text the parser does not read'
-const UNREAD_DETAIL = 'a DETAIL whose keys are not literals'
 
 const emptyScope = (): Scope => ({ raises: [], unread: [], references: [], writes: [], blocks: [] })
 
@@ -355,12 +360,12 @@ function readSql(node: unknown, scope: Scope, typing: Typing): void {
         }
         const code = literal(argument('message', 0))
         if (code === null || !CODE.test(code)) {
-          scope.unread.push(UNREAD_CODE)
+          scope.unread.push('codeNotALiteral')
         } else {
           const detail = argument('detail', 1)
           const shape: DetailShape =
             detail === undefined ? { kind: 'none' } : detailShape(detail, typing)
-          if (shape.kind === 'open') scope.unread.push(UNREAD_DETAIL)
+          if (shape.kind === 'open') scope.unread.push('detailKeysNotLiterals')
           scope.raises.push({ code, sqlstate: DEFAULT_SQLSTATE, detail: shape })
         }
         break
@@ -387,7 +392,7 @@ function readExpression(expression: Tree, scope: Scope, typing: Typing): void {
     readSql(parsed, scope, typing)
     return
   }
-  scope.unread.push(UNREAD_TEXT)
+  scope.unread.push('textNotRead')
 }
 
 const isBareRaise = (statement: unknown): boolean => {
@@ -484,13 +489,13 @@ function readRaise(raise: Tree, scope: Scope, typing: Typing): void {
     ? literal(options.get(RAISE_ERRCODE))
     : DEFAULT_SQLSTATE
   if (code === null || sqlstate === null || !CODE.test(code)) {
-    scope.unread.push(UNREAD_CODE)
+    scope.unread.push('codeNotALiteral')
     return
   }
   const shape: DetailShape = options.has(RAISE_DETAIL)
     ? detailShape(options.get(RAISE_DETAIL), typing)
     : { kind: 'none' }
-  if (shape.kind === 'open') scope.unread.push(UNREAD_DETAIL)
+  if (shape.kind === 'open') scope.unread.push('detailKeysNotLiterals')
   scope.raises.push({ code, sqlstate, detail: shape })
 }
 
@@ -532,7 +537,7 @@ function readPlpgsql(node: unknown, scope: Scope, typing: Typing): void {
         readRaise(value, scope, typing)
         break
       case 'PLpgSQL_stmt_dynexecute':
-        scope.unread.push('dynamic SQL')
+        scope.unread.push('dynamicSql')
         break
       case 'PLpgSQL_expr':
         readExpression(value, scope, typing)
@@ -625,7 +630,7 @@ function readFunction(
       for (const body of bodies) readSql(parseSync(body), scope, typing)
     }
   } catch {
-    scope.unread.push(UNREAD_TEXT)
+    scope.unread.push('textNotRead')
   }
   return scope
 }
@@ -636,8 +641,11 @@ const sameCondition = (condition: string, sqlstate: string): boolean => {
   return a === b || CONDITION_NAMES[a] === b || CONDITION_NAMES[b] === a
 }
 
-// What a node may raise: a site, or a reason the reading stopped.
-type Item = RaiseSite | string
+// What a node may raise: a site, or a stretch of a routine the reading could
+// not follow.
+type Item = RaiseSite | Unread
+
+const isUnread = (item: Item): item is Unread => 'reason' in item
 
 type Edge = { to: Node; handlers: readonly Handler[] | null }
 
@@ -646,10 +654,17 @@ type Node = { out: Set<Item>; edges: Edge[] }
 const functionKey = (schema: string, name: string): string => `f:${schema}.${name}`
 const relationKey = (schema: string, name: string): string => `r:${schema}.${name}`
 
+// The writes a table mutation makes.
+export const TABLE_WRITES = ['insert', 'update', 'delete'] as const
+export type TableWrite = (typeof TABLE_WRITES)[number]
+
 export type ErrorAnalysis = {
   // The errors of a function, all its overloads together; null when the
   // catalog holds no such function.
   errorsOf: (schema: string, name: string) => OperationErrors | null
+  // The errors one write of a table (`schema.name`) may raise: its triggers and
+  // cascades, and what they reach; null when the catalog holds no such table.
+  errorsOfWrite: (relation: string, event: TableWrite) => OperationErrors | null
 }
 
 // Whether a block's handlers let an error of the body out. The first handler
@@ -708,7 +723,7 @@ export async function analyzeCatalog(catalog: Catalog): Promise<ErrorAnalysis> {
     const scope = emptyScope()
     for (const expression of relation.expressions) {
       const parsed = parseExpression(expression)
-      if (parsed === null) scope.unread.push(UNREAD_TEXT)
+      if (parsed === null) scope.unread.push('textNotRead')
       else readSql(parsed, scope, noTyping)
     }
     if (relation.definition !== null) {
@@ -721,7 +736,7 @@ export async function analyzeCatalog(catalog: Catalog): Promise<ErrorAnalysis> {
           viewBase.set(name, `${base['schemaname']}.${String(base['relname'])}`)
         }
       } catch {
-        scope.unread.push(UNREAD_TEXT)
+        scope.unread.push('textNotRead')
       }
     }
     read.push([node(`r:${name}`), scope, name])
@@ -780,9 +795,17 @@ export async function analyzeCatalog(catalog: Catalog): Promise<ErrorAnalysis> {
     return target
   }
 
+  // One object per reason and routine, so a set of items holds each once.
+  const unreadItems = new Map<string, Unread>()
+  const unreadItem = (reason: UnreadReason, routine: string): Unread => {
+    const key = `${reason}\u0000${routine}`
+    let item = unreadItems.get(key)
+    if (item === undefined) unreadItems.set(key, (item = { routine, reason }))
+    return item
+  }
   const absorb = (target: Node, scope: Scope, where: string): void => {
     for (const site of scope.raises) target.out.add(site)
-    for (const reason of scope.unread) target.out.add(`${where}: ${reason}`)
+    for (const reason of scope.unread) target.out.add(unreadItem(reason, where))
     for (const reference of scope.references) {
       const fn = functionKey(reference.schema, reference.name)
       const relation = relationKey(reference.schema, reference.name)
@@ -817,6 +840,11 @@ export async function analyzeCatalog(catalog: Catalog): Promise<ErrorAnalysis> {
     read.push([target, readFunction(fn, columnType, catalog.scalars), `${fn.schema}.${fn.name}`])
   }
   for (const [target, scope, where] of read) absorb(target, scope, where)
+  // The write of each table by each event a table mutation sets off, closed
+  // below with everything else.
+  for (const relation of catalog.relations) {
+    for (const event of TABLE_WRITES) writeNode(`${relation.schema}.${relation.name}`, event, null)
+  }
 
   // The least sets closed under the edges: a node raises what it raises itself
   // and what each node it reaches raises, less what the handlers on that edge
@@ -838,7 +866,7 @@ export async function analyzeCatalog(catalog: Catalog): Promise<ErrorAnalysis> {
     for (const edge of current.edges) {
       for (const item of edge.to.out) {
         if (current.out.has(item)) continue
-        if (edge.handlers !== null && typeof item !== 'string' && !escapes(item, edge.handlers)) {
+        if (edge.handlers !== null && !isUnread(item) && !escapes(item, edge.handlers)) {
           continue
         }
         current.out.add(item)
@@ -856,30 +884,44 @@ export async function analyzeCatalog(catalog: Catalog): Promise<ErrorAnalysis> {
 
   const everySite = new Set<RaiseSite>()
   for (const each of all) {
-    for (const item of each.out) if (typeof item !== 'string') everySite.add(item)
+    for (const item of each.out) if (!isUnread(item)) everySite.add(item)
   }
   const described = new Map(describe([...everySite], kinds).map((error) => [error.code, error]))
+  // What a node reaches. A code is one description wherever it is raised, but
+  // the SQLSTATEs it is raised under are those of the raises this node reaches.
+  const errorsAt = (reached: Node): OperationErrors => {
+    const raised = new Map<string, Set<string>>()
+    const unread = new Set<Unread>()
+    for (const item of reached.out) {
+      if (isUnread(item)) unread.add(item)
+      else raised.set(item.code, (raised.get(item.code) ?? new Set()).add(item.sqlstate))
+    }
+    return {
+      errors: [...raised.keys()].sort().map((code) => ({
+        ...described.get(code)!,
+        sqlstates: [...raised.get(code)!].sort()
+      })),
+      unread: [...unread].sort(
+        (a, b) => a.routine.localeCompare(b.routine) || a.reason.localeCompare(b.reason)
+      )
+    }
+  }
   const cache = new Map<string, OperationErrors>()
   const errorsOf = (schema: string, name: string): OperationErrors | null => {
     const key = functionKey(schema, name)
     if (!functions.has(key)) return null
     let result = cache.get(key)
     if (result === undefined) {
-      const raised = new Set<string>()
-      const unread = new Set<string>()
-      for (const item of node(key).out) {
-        if (typeof item === 'string') unread.add(item)
-        else raised.add(item.code)
-      }
-      result = {
-        errors: [...raised].sort().map((code) => described.get(code)!),
-        unread: [...unread].sort()
-      }
+      result = errorsAt(node(key))
       cache.set(key, result)
     }
     return result
   }
-  return { errorsOf }
+  const errorsOfWrite = (relation: string, event: TableWrite): OperationErrors | null => {
+    const written = named.get(`w:${relation}:${event}`)
+    return written === undefined ? null : errorsAt(written)
+  }
+  return { errorsOf, errorsOfWrite }
 }
 
 function describe(
