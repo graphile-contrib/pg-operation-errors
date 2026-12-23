@@ -22,12 +22,16 @@
 import 'graphile-config'
 import assert from 'node:assert/strict'
 import process from 'node:process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { grafastGraphql } from 'grafast'
 import { isObjectType, isUnionType } from 'graphql'
 import pg from 'pg'
 import { makeSchema } from 'postgraphile'
+import { exportSchema } from 'graphile-export'
 import { makePgService } from 'postgraphile/adaptors/pg'
 import { PostGraphileAmberPreset } from 'postgraphile/presets/amber'
 import {
@@ -622,6 +626,31 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
       'CreateGuardedPayload',
       'a table mutation keeps its payload'
     )
+
+    // The file stands under node_modules so the modules it imports resolve.
+    // What is needed only while the schema is built stays out of the frozen
+    // schema: the export of a schema whose tables have refusing triggers and
+    // whose functions raise refusals loads, and the loaded schema answers a
+    // mutation as the built one does.
+    const exportDirectory = mkdtempSync(
+      join(process.cwd(), 'node_modules', '.operation-errors-export-')
+    )
+    try {
+      const exportFile = join(exportDirectory, 'schema.mjs')
+      await exportSchema(schema, exportFile, { mode: 'graphql-js', disableOptimize: true })
+      const { schema: frozen } = (await import(pathToFileURL(exportFile).href)) as {
+        schema: typeof schema
+      }
+      const frozenFields = frozen.getMutationType()?.getFields() ?? {}
+      assert.deepEqual(
+        memberNames(frozenFields[FIXTURE_FIELD]?.type),
+        memberNames(mutationFields[FIXTURE_FIELD]?.type),
+        'the frozen schema holds the same result'
+      )
+      assert.ok(frozenFields['createGuarded'], 'the table mutation is in the frozen schema')
+    } finally {
+      rmSync(exportDirectory, { recursive: true, force: true })
+    }
 
     // Without the preset's default the plugin is off: only the function whose
     // tag opts it in answers a union, and it publishes every refusal it may

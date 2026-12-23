@@ -2,7 +2,7 @@ import 'graphile-config'
 import type {} from 'graphile-build-pg'
 import type {} from 'postgraphile/adaptors/pg'
 import 'postgraphile'
-import { EXPORTABLE } from 'graphile-build'
+import { EXPORTABLE, gatherConfig } from 'graphile-build'
 import type { PgCodec, PgResource } from '@dataplan/pg'
 import { DEFAULT_ACCEPT_FLAGS, Step, TRAP_ERROR, type ExecutionDetails } from 'grafast'
 import type { GraphQLObjectType, GraphQLOutputType } from 'graphql'
@@ -55,21 +55,26 @@ export type OperationErrorsOptions = {
   unreadVerdicts?: Readonly<Record<UnreadReason, UnreadVerdict>>
 }
 
+// What the reading found for one resource, by the resource's name. It is read
+// while the schema is built and is no part of the schema: it travels as build
+// input, never in the resource's extensions, which a frozen schema exports.
+type ResourceErrors = {
+  // A function: its errors and what could not be followed.
+  function?: OperationErrors
+  // A table: what each write of it (a table mutation) may raise.
+  writes?: Readonly<Partial<Record<TableWrite, OperationErrors>>>
+}
+
 declare global {
-  namespace DataplanPg {
-    interface PgResourceExtensions {
-      // The errors of the convention the function may raise, of the SQLSTATEs
-      // the schema answers as values.
-      operationErrors?: readonly OperationError[]
-      // What the reading of the function's errors could not follow.
-      operationErrorsUnread?: readonly Unread[]
-      // On a table: the errors each write of it (a table mutation) may raise
-      // of the SQLSTATEs the schema answers as values, and what could not be
-      // followed.
-      operationErrorsOfWrites?: Readonly<Partial<Record<TableWrite, OperationErrors>>>
+  namespace GraphileConfig {
+    interface GatherHelpers {
+      operationErrors: Record<string, never>
     }
   }
   namespace GraphileBuild {
+    interface BuildInput {
+      operationErrors?: ReadonlyMap<string, ResourceErrors>
+    }
     interface SchemaOptions {
       // Receives, once per build, what every mutation publishes and what it
       // could (`operationErrorsReportingPreset`).
@@ -129,8 +134,6 @@ export const operationErrorsReportingPreset = (
   extends: [preset],
   schema: { operationErrorsReport: receive }
 })
-
-type GatherState = { operationErrors?: Map<string, ErrorAnalysis> }
 
 const matches = EXPORTABLE(
   () =>
@@ -238,7 +241,12 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
         }
       }
     },
-    gather: {
+    gather: gatherConfig({
+      namespace: 'operationErrors',
+      initialState: () => ({
+        analyses: new Map<string, ErrorAnalysis>(),
+        byResource: new Map<string, ResourceErrors>()
+      }),
       hooks: {
         async pgIntrospection_introspection(info, event) {
           const pgService = info.resolvedPreset.pgServices?.find(
@@ -256,14 +264,12 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
                 )
               })
           )
-          const state = info.state as GatherState
-          const analyses = state.operationErrors ?? (state.operationErrors = new Map())
-          analyses.set(event.serviceName, await analyzeCatalog(catalog))
+          info.state.analyses.set(event.serviceName, await analyzeCatalog(catalog))
         },
         pgTables_PgResourceOptions(info, event) {
           const { pgClass, resourceOptions, serviceName } = event
           const schema = pgClass.getNamespace()?.nspname
-          const analysis = (info.state as GatherState).operationErrors?.get(serviceName)
+          const analysis = info.state.analyses.get(serviceName)
           if (schema === undefined || analysis === undefined) return
           const writes: Partial<Record<TableWrite, OperationErrors>> = {}
           for (const write of TABLE_WRITES) {
@@ -276,29 +282,30 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
               unread: found.unread
             }
           }
-          resourceOptions.extensions = {
-            ...resourceOptions.extensions,
-            operationErrorsOfWrites: writes
-          }
+          info.state.byResource.set(resourceOptions.name, { writes })
         },
         pgProcedures_PgResourceOptions(info, event) {
           const { pgProc, resourceOptions, serviceName } = event
           if (!resourceOptions.isMutation) return
           const schema = pgProc.getNamespace()?.nspname
-          const analysis = (info.state as GatherState).operationErrors?.get(serviceName)
+          const analysis = info.state.analyses.get(serviceName)
           if (schema === undefined || analysis === undefined) return
           const found = analysis.errorsOf(schema, pgProc.proname)
           if (found === null) return
-          resourceOptions.extensions = {
-            ...resourceOptions.extensions,
-            operationErrors: found.errors.filter((error) =>
-              error.sqlstates.some((sqlstate) => matches(sqlstates, sqlstate))
-            ),
-            operationErrorsUnread: found.unread
-          }
+          info.state.byResource.set(resourceOptions.name, {
+            function: {
+              errors: found.errors.filter((error) =>
+                error.sqlstates.some((sqlstate) => matches(sqlstates, sqlstate))
+              ),
+              unread: found.unread
+            }
+          })
         }
+      },
+      async main(output, info) {
+        output.operationErrors = info.state.byResource
       }
-    },
+    }),
     schema: {
       behaviorRegistry: {
         add: {
@@ -354,7 +361,7 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
           // verdicts.
           const publishedOf = new Map<string, readonly OperationError[]>()
           for (const { resource, fieldName } of mutations) {
-            const raised = resource.extensions?.operationErrors ?? []
+            const raised = errorsOf(build, resource)?.function?.errors ?? []
             publishedOf.set(
               fieldName,
               verdicts === undefined
@@ -576,7 +583,7 @@ function judgeAndReport(
   if (functions.length === 0 && tables.length === 0) return
   const entries: MutationErrorsReport[] = []
   for (const { resource, fieldName } of functions) {
-    const raised = (resource.extensions?.operationErrors ?? []).map((error) => error.code)
+    const raised = (errorsOf(build, resource)?.function?.errors ?? []).map((error) => error.code)
     const published = raised.filter(
       (code) => verdicts === undefined || verdicts.get(code) === 'answeredAsAValueOfTheResult'
     )
@@ -587,11 +594,11 @@ function judgeAndReport(
       function: `${pg?.schemaName ?? ''}.${pg?.name ?? ''}`,
       published,
       unpublished: raised.filter((code) => !published.includes(code)),
-      unread: resource.extensions?.operationErrorsUnread ?? []
+      unread: errorsOf(build, resource)?.function?.unread ?? []
     })
   }
   for (const { resource, fieldName, event } of tables) {
-    const write = resource.extensions?.operationErrorsOfWrites?.[event]
+    const write = errorsOf(build, resource)?.writes?.[event]
     const pg = resource.extensions?.pg
     const raised = (write?.errors ?? []).map((error) => error.code)
     entries.push({
@@ -657,6 +664,14 @@ function judgeAndReport(
       )
     }
   }
+}
+
+// What the reading found for a resource (build input, not extensions).
+function errorsOf(
+  build: GraphileBuild.Build,
+  resource: PgResource<any, any, any, any, any>
+): ResourceErrors | undefined {
+  return build.input.operationErrors?.get(resource.name)
 }
 
 type MutationResource = { resource: PgResource<any, any, any, any, any>; fieldName: string }

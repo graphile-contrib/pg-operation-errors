@@ -501,6 +501,9 @@ const ShortErrorNamesPlugin: GraphileConfig.Plugin = {
 - PostgreSQL 15, 16, 17 and 18: CI builds a schema against each.
 - Node.js 22 or newer.
 - Function bodies in `plpgsql` and `sql`.
+- A schema exported with `graphile-export` loads without a database: what the
+  analysis found is build input, never part of the exported schema (the lab
+  exports and loads one).
 
 ## Limitations
 
