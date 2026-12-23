@@ -2,7 +2,7 @@ import 'graphile-config'
 import type {} from 'graphile-build-pg'
 import type {} from 'postgraphile/adaptors/pg'
 import 'postgraphile'
-import { EXPORTABLE } from 'graphile-build'
+import { EXPORTABLE, gatherConfig } from 'graphile-build'
 import type { PgCodec, PgResource } from '@dataplan/pg'
 import { DEFAULT_ACCEPT_FLAGS, Step, TRAP_ERROR, type ExecutionDetails } from 'grafast'
 import type { GraphQLObjectType, GraphQLOutputType } from 'graphql'
@@ -30,6 +30,8 @@ const UNREAD_TEXT: Readonly<Record<UnreadReason, string>> = {
 
 export type RefusalVerdict = 'answeredAsAValueOfTheResult' | 'failsTheRequest'
 
+export type UnreadVerdict = 'failsTheBuild' | 'staysUnread'
+
 export type OperationErrorsOptions = {
   // The SQLSTATEs whose errors a mutation answers as a value of its result
   // instead of failing the request. A trailing `*` stands for the rest of the
@@ -44,27 +46,35 @@ export type OperationErrorsOptions = {
   // raise. A code is exact: `*` is no pattern. Left out, every refusal is
   // answered as a value.
   refusalVerdicts?: Readonly<Record<string, RefusalVerdict>>
-  // Fail the build when the errors of a published mutation's function could
-  // not all be read (dynamic SQL, a code that is not a literal): its result
-  // would be short of a member. Off unless set.
-  failOnUnread?: boolean
+  // One verdict for every reason the reading may stop (`UnreadReason`):
+  // `failsTheBuild` fails the build on an unread stretch of that reason, naming
+  // the mutation and the routine, because the result would be short of a member;
+  // `staysUnread` leaves it in the report only. The record names every reason,
+  // so a reason added later does not compile until it is judged, and a reason a
+  // caller's record lacks fails the build. Left out, nothing unread fails.
+  unreadVerdicts?: Readonly<Record<UnreadReason, UnreadVerdict>>
+}
+
+// What the reading found for one resource, by the resource's name. It is read
+// while the schema is built and is no part of the schema: it travels as build
+// input, never in the resource's extensions, which a frozen schema exports.
+type ResourceErrors = {
+  // A function: its errors and what could not be followed.
+  function?: OperationErrors
+  // A table: what each write of it (a table mutation) may raise.
+  writes?: Readonly<Partial<Record<TableWrite, OperationErrors>>>
 }
 
 declare global {
-  namespace DataplanPg {
-    interface PgResourceExtensions {
-      // The errors of the convention the function may raise, of the SQLSTATEs
-      // the schema answers as values.
-      operationErrors?: readonly OperationError[]
-      // What the reading of the function's errors could not follow.
-      operationErrorsUnread?: readonly Unread[]
-      // On a table: the errors each write of it (a table mutation) may raise
-      // of the SQLSTATEs the schema answers as values, and what could not be
-      // followed.
-      operationErrorsOfWrites?: Readonly<Partial<Record<TableWrite, OperationErrors>>>
+  namespace GraphileConfig {
+    interface GatherHelpers {
+      operationErrors: Record<string, never>
     }
   }
   namespace GraphileBuild {
+    interface BuildInput {
+      operationErrors?: ReadonlyMap<string, ResourceErrors>
+    }
     interface SchemaOptions {
       // Receives, once per build, what every mutation publishes and what it
       // could (`operationErrorsReportingPreset`).
@@ -124,8 +134,6 @@ export const operationErrorsReportingPreset = (
   extends: [preset],
   schema: { operationErrorsReport: receive }
 })
-
-type GatherState = { operationErrors?: Map<string, ErrorAnalysis> }
 
 const matches = EXPORTABLE(
   () =>
@@ -206,6 +214,11 @@ const OperationOutcomeStep = EXPORTABLE(
  */
 export function OperationErrorsPlugin(options: OperationErrorsOptions): GraphileConfig.Plugin {
   const sqlstates = [...options.sqlstates]
+  // Copied once, like the refusal verdicts.
+  const unreadVerdicts: ReadonlyMap<string, UnreadVerdict> | undefined =
+    options.unreadVerdicts === undefined
+      ? undefined
+      : new Map(Object.entries(options.unreadVerdicts))
   // Copied once: a code is looked up in the copy, so what the record inherits
   // is no verdict and a record changed afterwards changes nothing.
   const verdicts: ReadonlyMap<string, RefusalVerdict> | undefined =
@@ -228,7 +241,12 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
         }
       }
     },
-    gather: {
+    gather: gatherConfig({
+      namespace: 'operationErrors',
+      initialState: () => ({
+        analyses: new Map<string, ErrorAnalysis>(),
+        byResource: new Map<string, ResourceErrors>()
+      }),
       hooks: {
         async pgIntrospection_introspection(info, event) {
           const pgService = info.resolvedPreset.pgServices?.find(
@@ -246,14 +264,12 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
                 )
               })
           )
-          const state = info.state as GatherState
-          const analyses = state.operationErrors ?? (state.operationErrors = new Map())
-          analyses.set(event.serviceName, await analyzeCatalog(catalog))
+          info.state.analyses.set(event.serviceName, await analyzeCatalog(catalog))
         },
         pgTables_PgResourceOptions(info, event) {
           const { pgClass, resourceOptions, serviceName } = event
           const schema = pgClass.getNamespace()?.nspname
-          const analysis = (info.state as GatherState).operationErrors?.get(serviceName)
+          const analysis = info.state.analyses.get(serviceName)
           if (schema === undefined || analysis === undefined) return
           const writes: Partial<Record<TableWrite, OperationErrors>> = {}
           for (const write of TABLE_WRITES) {
@@ -266,29 +282,30 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
               unread: found.unread
             }
           }
-          resourceOptions.extensions = {
-            ...resourceOptions.extensions,
-            operationErrorsOfWrites: writes
-          }
+          info.state.byResource.set(resourceOptions.name, { writes })
         },
         pgProcedures_PgResourceOptions(info, event) {
           const { pgProc, resourceOptions, serviceName } = event
           if (!resourceOptions.isMutation) return
           const schema = pgProc.getNamespace()?.nspname
-          const analysis = (info.state as GatherState).operationErrors?.get(serviceName)
+          const analysis = info.state.analyses.get(serviceName)
           if (schema === undefined || analysis === undefined) return
           const found = analysis.errorsOf(schema, pgProc.proname)
           if (found === null) return
-          resourceOptions.extensions = {
-            ...resourceOptions.extensions,
-            operationErrors: found.errors.filter((error) =>
-              error.sqlstates.some((sqlstate) => matches(sqlstates, sqlstate))
-            ),
-            operationErrorsUnread: found.unread
-          }
+          info.state.byResource.set(resourceOptions.name, {
+            function: {
+              errors: found.errors.filter((error) =>
+                error.sqlstates.some((sqlstate) => matches(sqlstates, sqlstate))
+              ),
+              unread: found.unread
+            }
+          })
         }
+      },
+      async main(output, info) {
+        output.operationErrors = info.state.byResource
       }
-    },
+    }),
     schema: {
       behaviorRegistry: {
         add: {
@@ -344,7 +361,7 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
           // verdicts.
           const publishedOf = new Map<string, readonly OperationError[]>()
           for (const { resource, fieldName } of mutations) {
-            const raised = resource.extensions?.operationErrors ?? []
+            const raised = errorsOf(build, resource)?.function?.errors ?? []
             publishedOf.set(
               fieldName,
               verdicts === undefined
@@ -537,7 +554,7 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
         },
         // Every mutation field is known: the report, then the verdicts.
         finalize(schema, build) {
-          judgeAndReport(build, verdicts, options.failOnUnread === true)
+          judgeAndReport(build, verdicts, unreadVerdicts)
           return schema
         }
       }
@@ -555,18 +572,18 @@ const TABLE_MUTATIONS = new WeakMap<object, TableMutation[]>()
 
 // What every mutation of the schema -- of a function, then of a table -- may
 // raise and publishes, handed to the report; then the build is held to the
-// verdicts and to `failOnUnread`.
+// verdicts and to the verdicts on what was left unread.
 function judgeAndReport(
   build: GraphileBuild.Build,
   verdicts: ReadonlyMap<string, RefusalVerdict> | undefined,
-  failOnUnread: boolean
+  unreadVerdicts: ReadonlyMap<string, UnreadVerdict> | undefined
 ): void {
   const functions = mutationResources(build)
   const tables = TABLE_MUTATIONS.get(build) ?? []
   if (functions.length === 0 && tables.length === 0) return
   const entries: MutationErrorsReport[] = []
   for (const { resource, fieldName } of functions) {
-    const raised = (resource.extensions?.operationErrors ?? []).map((error) => error.code)
+    const raised = (errorsOf(build, resource)?.function?.errors ?? []).map((error) => error.code)
     const published = raised.filter(
       (code) => verdicts === undefined || verdicts.get(code) === 'answeredAsAValueOfTheResult'
     )
@@ -577,11 +594,11 @@ function judgeAndReport(
       function: `${pg?.schemaName ?? ''}.${pg?.name ?? ''}`,
       published,
       unpublished: raised.filter((code) => !published.includes(code)),
-      unread: resource.extensions?.operationErrorsUnread ?? []
+      unread: errorsOf(build, resource)?.function?.unread ?? []
     })
   }
   for (const { resource, fieldName, event } of tables) {
-    const write = resource.extensions?.operationErrorsOfWrites?.[event]
+    const write = errorsOf(build, resource)?.writes?.[event]
     const pg = resource.extensions?.pg
     const raised = (write?.errors ?? []).map((error) => error.code)
     entries.push({
@@ -634,9 +651,12 @@ function judgeAndReport(
       throw new Error(`The refusals of the schema: ${problems.join('; ')}.`)
     }
   }
-  if (failOnUnread) {
+  if (unreadVerdicts !== undefined) {
+    // A reason the verdicts do not name is not judged to stay unread.
     const unread = entries.flatMap(({ mutation, unread: reasons }) =>
-      reasons.map(({ routine, reason }) => `  ${mutation}: ${routine}: ${UNREAD_TEXT[reason]}`)
+      reasons
+        .filter(({ reason }) => unreadVerdicts.get(reason) !== 'staysUnread')
+        .map(({ routine, reason }) => `  ${mutation}: ${routine}: ${UNREAD_TEXT[reason]}`)
     )
     if (unread.length > 0) {
       throw new Error(
@@ -644,6 +664,14 @@ function judgeAndReport(
       )
     }
   }
+}
+
+// What the reading found for a resource (build input, not extensions).
+function errorsOf(
+  build: GraphileBuild.Build,
+  resource: PgResource<any, any, any, any, any>
+): ResourceErrors | undefined {
+  return build.input.operationErrors?.get(resource.name)
 }
 
 type MutationResource = { resource: PgResource<any, any, any, any, any>; fieldName: string }

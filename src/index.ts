@@ -3,6 +3,7 @@ export {
   operationErrorsReportingPreset,
   type OperationErrorsOptions,
   type RefusalVerdict,
+  type UnreadVerdict,
   type TableWrite,
   type Unread,
   type UnreadReason,

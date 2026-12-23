@@ -24,7 +24,7 @@ raises the errors, so it cannot fall out of date.
 - [What the schema gets](#what-the-schema-gets)
 - [The error convention](#the-error-convention)
 - [Deciding each refusal once (`refusalVerdicts`)](#deciding-each-refusal-once-refusalverdicts)
-- [What could not be read (`failOnUnread`)](#what-could-not-be-read-failonunread)
+- [What could not be read (`unreadVerdicts`)](#what-could-not-be-read-unreadverdicts)
 - [The report](#the-report)
 - [Renaming the generated types](#renaming-the-generated-types)
 - [Compatibility](#compatibility)
@@ -242,7 +242,7 @@ change for its clients.
 | ----------------- | -------------------------------------------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sqlstates`       | `string[]`                                                           | (required)          | The SQLSTATEs whose errors are answered as values. A trailing `*` matches the rest of the code: `'P0001'` is plain `RAISE EXCEPTION`, `'P0*'` is its class. |
 | `refusalVerdicts` | `Record<string, 'answeredAsAValueOfTheResult' \| 'failsTheRequest'>` | every code answered | One verdict per error code for the whole schema. See [`refusalVerdicts`](#deciding-each-refusal-once-refusalverdicts).                                      |
-| `failOnUnread`    | `boolean`                                                            | `false`             | Fail the build when a published mutation's errors could not all be read. See [`failOnUnread`](#what-could-not-be-read-failonunread).                        |
+| `unreadVerdicts`  | `Record<UnreadReason, 'failsTheBuild' \| 'staysUnread'>`             | nothing fails       | One verdict for every reason the reading may stop. See [`unreadVerdicts`](#what-could-not-be-read-unreadverdicts).                                          |
 
 An error is answered as a value only when both its SQLSTATE is listed in
 `sqlstates` and its code is a published member of that mutation's result.
@@ -373,19 +373,37 @@ OperationErrorsPlugin({
   the function or the code was renamed or removed, and the decision must
   follow.
 
-## What could not be read (`failOnUnread`)
+## What could not be read (`unreadVerdicts`)
 
 Some raises cannot be read statically: dynamic SQL (`EXECUTE`), a message that
 is not a literal, a `DETAIL` whose keys are not literals, a body the parser
 refuses. They are never silently dropped: each is recorded, with the function it
 stands in, in [the report](#the-report) under `unread`, as the routine and a
 reason code (`codeNotALiteral`, `textNotRead`, `detailKeysNotLiterals`,
-`dynamicSql`) to compare, never the words. With `failOnUnread: true` the build
-fails instead, and the words are only the message:
+`dynamicSql`) to compare, never the words.
+
+`unreadVerdicts` judges them, one verdict for every reason: `failsTheBuild` fails
+the build on an unread stretch of that reason, naming the mutation and the
+routine; `staysUnread` leaves it in the report. The record names every reason,
+so a reason a later version adds does not compile until it is judged, and a
+caller that is not type-checked fails the build on a reason its record lacks.
+Left out, nothing unread fails. The words are only the message:
+
+```ts
+OperationErrorsPlugin({
+  sqlstates: ['P0001'],
+  unreadVerdicts: {
+    codeNotALiteral: 'failsTheBuild',
+    textNotRead: 'failsTheBuild',
+    detailKeysNotLiterals: 'staysUnread',
+    dynamicSql: 'staysUnread'
+  }
+})
+```
 
 ```text
 Error: The errors of 1 mutation path(s) could not be read, so their results would be short of members:
-  changeUsername: app.change_username: dynamic SQL
+  changeUsername: app.change_username: an error whose code is not a literal of the convention
 ```
 
 ## The report
@@ -435,7 +453,7 @@ A function mutation (`kind: 'function'`):
 | `function`    | The function behind it, `schema.name`.                                                          |
 | `published`   | The codes that are members of its result.                                                       |
 | `unpublished` | Codes its function may raise under a listed SQLSTATE that it does not publish: they still fail. |
-| `unread`      | What the analysis could not follow, each `{ routine, reason }` (see `failOnUnread`).            |
+| `unread`      | What the analysis could not follow, each `{ routine, reason }` (see `unreadVerdicts`).          |
 
 A table mutation (`kind: 'tableWrite'`), which answers no value:
 
@@ -445,11 +463,11 @@ A table mutation (`kind: 'tableWrite'`), which answers no value:
 | `table`    | The table it writes, `schema.name`.                                                                    |
 | `event`    | The write it makes: `insert`, `update` or `delete`.                                                    |
 | `raised`   | Codes its write may raise (triggers, cascades and what they reach) under a listed SQLSTATE: they fail. |
-| `unread`   | What the analysis could not follow, each `{ routine, reason }` (see `failOnUnread`).                   |
+| `unread`   | What the analysis could not follow, each `{ routine, reason }` (see `unreadVerdicts`).                 |
 
 The preset sets the schema option `operationErrorsReport`; setting that option
 yourself does the same. The report is handed over before the build checks
-`refusalVerdicts` and `failOnUnread`, so a build that fails still reports.
+`refusalVerdicts` and `unreadVerdicts`, so a build that fails still reports.
 
 ## Renaming the generated types
 
@@ -483,6 +501,9 @@ const ShortErrorNamesPlugin: GraphileConfig.Plugin = {
 - PostgreSQL 15, 16, 17 and 18: CI builds a schema against each.
 - Node.js 22 or newer.
 - Function bodies in `plpgsql` and `sql`.
+- A schema exported with `graphile-export` loads without a database: what the
+  analysis found is build input, never part of the exported schema (the lab
+  exports and loads one).
 
 ## Limitations
 

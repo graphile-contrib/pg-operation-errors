@@ -22,12 +22,16 @@
 import 'graphile-config'
 import assert from 'node:assert/strict'
 import process from 'node:process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { grafastGraphql } from 'grafast'
 import { isObjectType, isUnionType } from 'graphql'
 import pg from 'pg'
 import { makeSchema } from 'postgraphile'
+import { exportSchema } from 'graphile-export'
 import { makePgService } from 'postgraphile/adaptors/pg'
 import { PostGraphileAmberPreset } from 'postgraphile/presets/amber'
 import {
@@ -161,6 +165,15 @@ const FIXTURE = `
     $fn$;
     CREATE TRIGGER guard BEFORE INSERT OR UPDATE ON ${MODULE}.guarded
       FOR EACH ROW EXECUTE FUNCTION ${MODULE}.guard();
+
+    -- A code the reading cannot follow: it is built from a parameter.
+    CREATE FUNCTION ${DOOR}.computed_code(p_reason text) RETURNS text
+      LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path = '' AS $fn$
+    BEGIN
+      RAISE EXCEPTION USING MESSAGE = 'OPERATION_ERRORS_FIXTURE.COMPUTED.' || p_reason;
+    END
+    $fn$;
+    COMMENT ON FUNCTION ${DOOR}.computed_code(text) IS E'@name operationErrorsFixtureComputedCode';
 
     -- Raises nothing.
     CREATE FUNCTION ${DOOR}.quiet() RETURNS text
@@ -377,14 +390,55 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
     assert.equal(unlisted.data, null)
     assert.equal(unlisted.error, 'OPERATION_ERRORS_FIXTURE.ANSWER.UNLISTED')
 
-    // The fixture door reaches dynamic SQL, so a build told to fail on what it
-    // cannot read fails and names the door.
+    // What could not be read is judged by its reason, one verdict for each
+    // reason the plugin knows. The fixture reaches dynamic SQL (`answer`) and a
+    // code built from a parameter (`computed_code`).
+    const everyReasonFails: NonNullable<OperationErrorsOptions['unreadVerdicts']> = {
+      codeNotALiteral: 'failsTheBuild',
+      textNotRead: 'failsTheBuild',
+      detailKeysNotLiterals: 'failsTheBuild',
+      dynamicSql: 'failsTheBuild'
+    }
     const unread = await failure({
       sqlstates: ['P0001'],
       refusalVerdicts: VERDICTS,
-      failOnUnread: true
+      unreadVerdicts: everyReasonFails
     })
     assert.match(unread, new RegExp(`${field!.name}: ${DOOR}\\.answer: dynamic SQL`))
+    assert.match(unread, /operationErrorsFixtureComputedCode: .*computed_code: an error whose code/)
+    const onlyTheCodeFails = await failure({
+      sqlstates: ['P0001'],
+      refusalVerdicts: VERDICTS,
+      unreadVerdicts: { ...everyReasonFails, dynamicSql: 'staysUnread' }
+    })
+    assert.match(onlyTheCodeFails, /operationErrorsFixtureComputedCode/)
+    assert.ok(!onlyTheCodeFails.includes('dynamic SQL'), onlyTheCodeFails)
+    const nothingFails = await failure({
+      sqlstates: ['P0001'],
+      refusalVerdicts: VERDICTS,
+      unreadVerdicts: {
+        codeNotALiteral: 'staysUnread',
+        textNotRead: 'staysUnread',
+        detailKeysNotLiterals: 'staysUnread',
+        dynamicSql: 'staysUnread'
+      }
+    })
+    assert.equal(nothingFails, 'the build went through')
+    const withoutOption = await failure({ sqlstates: ['P0001'], refusalVerdicts: VERDICTS })
+    assert.equal(
+      withoutOption,
+      'the build went through',
+      'no verdicts on what is unread judge nothing'
+    )
+    // A reason the record does not name -- one the plugin adds later, for a
+    // caller that is not type-checked -- fails the build until it is judged.
+    const { codeNotALiteral: _judged, ...withoutOneReason } = everyReasonFails
+    const forgotten = await failure({
+      sqlstates: ['P0001'],
+      refusalVerdicts: VERDICTS,
+      unreadVerdicts: { ...withoutOneReason, dynamicSql: 'staysUnread' } as never
+    })
+    assert.match(forgotten, /operationErrorsFixtureComputedCode/)
 
     // A raised code no verdict decides fails the build, naming it with every
     // mutation that raises it; one that is decided is not named.
@@ -572,6 +626,31 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
       'CreateGuardedPayload',
       'a table mutation keeps its payload'
     )
+
+    // The file stands under node_modules so the modules it imports resolve.
+    // What is needed only while the schema is built stays out of the frozen
+    // schema: the export of a schema whose tables have refusing triggers and
+    // whose functions raise refusals loads, and the loaded schema answers a
+    // mutation as the built one does.
+    const exportDirectory = mkdtempSync(
+      join(process.cwd(), 'node_modules', '.operation-errors-export-')
+    )
+    try {
+      const exportFile = join(exportDirectory, 'schema.mjs')
+      await exportSchema(schema, exportFile, { mode: 'graphql-js', disableOptimize: true })
+      const { schema: frozen } = (await import(pathToFileURL(exportFile).href)) as {
+        schema: typeof schema
+      }
+      const frozenFields = frozen.getMutationType()?.getFields() ?? {}
+      assert.deepEqual(
+        memberNames(frozenFields[FIXTURE_FIELD]?.type),
+        memberNames(mutationFields[FIXTURE_FIELD]?.type),
+        'the frozen schema holds the same result'
+      )
+      assert.ok(frozenFields['createGuarded'], 'the table mutation is in the frozen schema')
+    } finally {
+      rmSync(exportDirectory, { recursive: true, force: true })
+    }
 
     // Without the preset's default the plugin is off: only the function whose
     // tag opts it in answers a union, and it publishes every refusal it may
