@@ -50,9 +50,10 @@ export type OperationErrorsOptions = {
   // `failsTheBuild` fails the build on an unread stretch of that reason, naming
   // the mutation and the routine, because the result would be short of a member;
   // `staysUnread` leaves it in the report only. The record names every reason,
-  // so a reason added later does not compile until it is judged, and a reason a
-  // caller's record lacks fails the build. Left out, nothing unread fails.
-  unreadVerdicts?: Readonly<Record<UnreadReason, UnreadVerdict>>
+  // so a reason added later does not compile until it is judged. Required: a
+  // caller that is not type-checked and leaves it out, or leaves a reason out,
+  // fails when the plugin is made, naming what is missing.
+  unreadVerdicts: Readonly<Record<UnreadReason, UnreadVerdict>>
 }
 
 // What the reading found for one resource, by the resource's name. It is read
@@ -214,11 +215,16 @@ const OperationOutcomeStep = EXPORTABLE(
  */
 export function OperationErrorsPlugin(options: OperationErrorsOptions): GraphileConfig.Plugin {
   const sqlstates = [...options.sqlstates]
-  // Copied once, like the refusal verdicts.
-  const unreadVerdicts: ReadonlyMap<string, UnreadVerdict> | undefined =
-    options.unreadVerdicts === undefined
-      ? undefined
-      : new Map(Object.entries(options.unreadVerdicts))
+  // Copied once, like the refusal verdicts. Every reason must be judged.
+  const unreadVerdicts: ReadonlyMap<string, UnreadVerdict> = new Map(
+    Object.entries(options.unreadVerdicts ?? {})
+  )
+  const unjudged = Object.keys(UNREAD_TEXT).filter((reason) => !unreadVerdicts.has(reason))
+  if (unjudged.length > 0) {
+    throw new Error(
+      `OperationErrorsPlugin: \`unreadVerdicts\` must judge every reason the reading may stop at; missing: ${unjudged.join(', ')}.`
+    )
+  }
   // Copied once: a code is looked up in the copy, so what the record inherits
   // is no verdict and a record changed afterwards changes nothing.
   const verdicts: ReadonlyMap<string, RefusalVerdict> | undefined =
@@ -576,7 +582,7 @@ const TABLE_MUTATIONS = new WeakMap<object, TableMutation[]>()
 function judgeAndReport(
   build: GraphileBuild.Build,
   verdicts: ReadonlyMap<string, RefusalVerdict> | undefined,
-  unreadVerdicts: ReadonlyMap<string, UnreadVerdict> | undefined
+  unreadVerdicts: ReadonlyMap<string, UnreadVerdict>
 ): void {
   const functions = mutationResources(build)
   const tables = TABLE_MUTATIONS.get(build) ?? []
@@ -651,18 +657,15 @@ function judgeAndReport(
       throw new Error(`The refusals of the schema: ${problems.join('; ')}.`)
     }
   }
-  if (unreadVerdicts !== undefined) {
-    // A reason the verdicts do not name is not judged to stay unread.
-    const unread = entries.flatMap(({ mutation, unread: reasons }) =>
-      reasons
-        .filter(({ reason }) => unreadVerdicts.get(reason) !== 'staysUnread')
-        .map(({ routine, reason }) => `  ${mutation}: ${routine}: ${UNREAD_TEXT[reason]}`)
+  const unread = entries.flatMap(({ mutation, unread: reasons }) =>
+    reasons
+      .filter(({ reason }) => unreadVerdicts.get(reason) === 'failsTheBuild')
+      .map(({ routine, reason }) => `  ${mutation}: ${routine}: ${UNREAD_TEXT[reason]}`)
+  )
+  if (unread.length > 0) {
+    throw new Error(
+      `The errors of ${unread.length} mutation path(s) could not be read, so their results would be short of members:\n${unread.join('\n')}`
     )
-    if (unread.length > 0) {
-      throw new Error(
-        `The errors of ${unread.length} mutation path(s) could not be read, so their results would be short of members:\n${unread.join('\n')}`
-      )
-    }
   }
 }
 
