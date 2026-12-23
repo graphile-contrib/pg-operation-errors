@@ -362,7 +362,7 @@ OperationErrorsPlugin({
 - A mutation of a table (create, update, delete) is not a function-backed
   mutation and answers no value: it keeps its payload, and what its write may
   raise (its triggers and cascades, and what they reach) is in
-  [the report](#the-report) as `unpublished`. The verdicts judge those codes too:
+  [the report](#the-report) as `raised`. The verdicts judge those codes too:
   a code only table mutations raise needs a verdict, and it must be
   `failsTheRequest`; `answeredAsAValueOfTheResult` on such a code fails the
   build, naming it, because nobody would receive it. A code a function mutation
@@ -407,23 +407,45 @@ await makeSchema(operationErrorsReportingPreset(preset, (received) => (report = 
 ```json
 [
   {
+    "kind": "function",
     "mutation": "changeUsername",
     "function": "app.change_username",
     "published": ["ACCOUNT.CHANGE_USERNAME.TAKEN", "ACCOUNT.CHANGE_USERNAME.TOO_SHORT"],
     "unpublished": [],
     "unread": []
+  },
+  {
+    "kind": "tableWrite",
+    "mutation": "updateAccount",
+    "table": "app.account",
+    "event": "update",
+    "raised": ["ACCOUNT.GUARD.REFUSED"],
+    "unread": [{ "routine": "app.guard", "reason": "dynamicSql" }]
   }
 ]
 ```
 
+An entry is one of two kinds, told apart by `kind`.
+
+A function mutation (`kind: 'function'`):
+
 | Field         | Meaning                                                                                         |
 | ------------- | ----------------------------------------------------------------------------------------------- |
 | `mutation`    | The mutation's field name.                                                                      |
-| `function`    | The function behind it, or the table a table mutation writes, `schema.name`.                    |
-| `event`       | `insert`, `update` or `delete` for a table mutation; absent for a function.                     |
+| `function`    | The function behind it, `schema.name`.                                                          |
 | `published`   | The codes that are members of its result.                                                       |
 | `unpublished` | Codes its function may raise under a listed SQLSTATE that it does not publish: they still fail. |
 | `unread`      | What the analysis could not follow, each `{ routine, reason }` (see `failOnUnread`).            |
+
+A table mutation (`kind: 'tableWrite'`), which answers no value:
+
+| Field      | Meaning                                                                                                |
+| ---------- | ------------------------------------------------------------------------------------------------------ |
+| `mutation` | The mutation's field name.                                                                             |
+| `table`    | The table it writes, `schema.name`.                                                                    |
+| `event`    | The write it makes: `insert`, `update` or `delete`.                                                    |
+| `raised`   | Codes its write may raise (triggers, cascades and what they reach) under a listed SQLSTATE: they fail. |
+| `unread`   | What the analysis could not follow, each `{ routine, reason }` (see `failOnUnread`).                   |
 
 The preset sets the schema option `operationErrorsReport`; setting that option
 yourself does the same. The report is handed over before the build checks

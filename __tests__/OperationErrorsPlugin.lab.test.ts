@@ -33,7 +33,9 @@ import { PostGraphileAmberPreset } from 'postgraphile/presets/amber'
 import {
   OperationErrorsPlugin,
   operationErrorsReportingPreset,
+  type FunctionMutationReport,
   type MutationErrorsReport,
+  type TableMutationReport,
   type OperationErrorsOptions
 } from '../src/index.ts'
 
@@ -459,7 +461,11 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
         (received) => (report = received)
       )
     )
-    const reported = (mutation: string) => report.find((entry) => entry.mutation === mutation)
+    const reported = (mutation: string) => {
+      const entry = report.find((each) => each.mutation === mutation)
+      assert.equal(entry?.kind, 'function', `${mutation} is a function mutation`)
+      return entry as FunctionMutationReport
+    }
     assert.deepEqual(reported(FIXTURE_FIELD)?.published, [REFUSED])
     assert.deepEqual(reported(FIXTURE_FIELD)?.unpublished, [UNPUBLISHED])
     assert.deepEqual(reported('operationErrorsFixtureUndeclared')?.published, [REFUSED])
@@ -522,7 +528,10 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
       return received
     }
     const tableMutations = (report: readonly MutationErrorsReport[]) =>
-      report.filter((entry) => entry.function === `${MODULE}.guarded`)
+      report.filter(
+        (entry): entry is TableMutationReport =>
+          entry.kind === 'tableWrite' && entry.table === `${MODULE}.guarded`
+      )
     const guardedReport = tableMutations(
       await reportOf({ sqlstates: ['P0001'], refusalVerdicts: VERDICTS })
     )
@@ -532,9 +541,8 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
       'the table mutations are in the report, by the write they make'
     )
     for (const entry of guardedReport) {
-      assert.deepEqual(entry.published, [], `${entry.mutation} answers no value`)
       assert.deepEqual(
-        [...entry.unpublished].sort(),
+        [...entry.raised].sort(),
         entry.event === 'delete' ? [] : [GUARDED, SHARED].sort(),
         `${entry.mutation} lists what its write may raise`
       )
@@ -544,7 +552,6 @@ test('a mutation answers its payload or the refusals it publishes', async () => 
       noVerdicts.length > 0,
       'a schema without verdicts reports them too, and nothing fails'
     )
-    for (const entry of noVerdicts) assert.deepEqual(entry.published, [])
     const tableUndecided = await failure({
       sqlstates: ['P0001'],
       refusalVerdicts: Object.fromEntries(

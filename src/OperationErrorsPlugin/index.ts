@@ -8,6 +8,7 @@ import { DEFAULT_ACCEPT_FLAGS, Step, TRAP_ERROR, type ExecutionDetails } from 'g
 import type { GraphQLObjectType, GraphQLOutputType } from 'graphql'
 import {
   analyzeCatalog,
+  TABLE_WRITES,
   type ErrorAnalysis,
   type OperationError,
   type OperationErrors,
@@ -15,8 +16,9 @@ import {
   type Unread,
   type UnreadReason
 } from './analyze.ts'
+import { loadCatalog } from './catalog.ts'
 
-export type { Unread, UnreadReason }
+export type { TableWrite, Unread, UnreadReason }
 
 // The words of the build's failure for each reason; a caller compares the code.
 const UNREAD_TEXT: Readonly<Record<UnreadReason, string>> = {
@@ -25,7 +27,6 @@ const UNREAD_TEXT: Readonly<Record<UnreadReason, string>> = {
   detailKeysNotLiterals: 'a DETAIL whose keys are not literals',
   dynamicSql: 'dynamic SQL'
 }
-import { loadCatalog } from './catalog.ts'
 
 export type RefusalVerdict = 'answeredAsAValueOfTheResult' | 'failsTheRequest'
 
@@ -80,13 +81,12 @@ declare global {
   }
 }
 
-// One mutation as the report shows it.
-export type MutationErrorsReport = {
+// A mutation of a function as the report shows it.
+export type FunctionMutationReport = {
+  kind: 'function'
   mutation: string
-  // The database function behind it, or the table it writes, `schema.name`.
+  // The database function behind it, `schema.name`.
   function: string
-  // The write a table mutation makes; absent for a function.
-  event?: TableWrite
   // The codes that are members of its result.
   published: readonly string[]
   // The codes its function may raise under a listed SQLSTATE that it does not
@@ -96,6 +96,25 @@ export type MutationErrorsReport = {
   // it stands in and the reason as a code (`UnreadReason`).
   unread: readonly Unread[]
 }
+
+// A mutation of a table as the report shows it: it answers no value, so what
+// its write may raise fails the request.
+export type TableMutationReport = {
+  kind: 'tableWrite'
+  mutation: string
+  // The table it writes, `schema.name`.
+  table: string
+  // The write it makes.
+  event: TableWrite
+  // The codes its write may raise (its triggers and cascades, and what they
+  // reach) under a listed SQLSTATE: each fails the request.
+  raised: readonly string[]
+  // What the reading of its write could not follow.
+  unread: readonly Unread[]
+}
+
+// One mutation as the report shows it.
+export type MutationErrorsReport = FunctionMutationReport | TableMutationReport
 
 // The schema's preset with the report handed to `receive`.
 export const operationErrorsReportingPreset = (
@@ -237,7 +256,7 @@ export function OperationErrorsPlugin(options: OperationErrorsOptions): Graphile
           const analysis = (info.state as GatherState).operationErrors?.get(serviceName)
           if (schema === undefined || analysis === undefined) return
           const writes: Partial<Record<TableWrite, OperationErrors>> = {}
-          for (const write of ['insert', 'update', 'delete'] as const) {
+          for (const write of TABLE_WRITES) {
             const found = analysis.errorsOfWrite(`${schema}.${pgClass.relname}`, write)
             if (found === null) continue
             writes[write] = {
@@ -545,7 +564,7 @@ function judgeAndReport(
   const functions = mutationResources(build)
   const tables = TABLE_MUTATIONS.get(build) ?? []
   if (functions.length === 0 && tables.length === 0) return
-  const entries: (MutationErrorsReport & { raised: readonly string[] })[] = []
+  const entries: MutationErrorsReport[] = []
   for (const { resource, fieldName } of functions) {
     const raised = (resource.extensions?.operationErrors ?? []).map((error) => error.code)
     const published = raised.filter(
@@ -553,12 +572,12 @@ function judgeAndReport(
     )
     const pg = resource.extensions?.pg
     entries.push({
+      kind: 'function',
       mutation: fieldName,
       function: `${pg?.schemaName ?? ''}.${pg?.name ?? ''}`,
       published,
       unpublished: raised.filter((code) => !published.includes(code)),
-      unread: resource.extensions?.operationErrorsUnread ?? [],
-      raised
+      unread: resource.extensions?.operationErrorsUnread ?? []
     })
   }
   for (const { resource, fieldName, event } of tables) {
@@ -566,24 +585,23 @@ function judgeAndReport(
     const pg = resource.extensions?.pg
     const raised = (write?.errors ?? []).map((error) => error.code)
     entries.push({
+      kind: 'tableWrite',
       mutation: fieldName,
-      function: `${pg?.schemaName ?? ''}.${pg?.name ?? ''}`,
+      table: `${pg?.schemaName ?? ''}.${pg?.name ?? ''}`,
       event,
-      // A table mutation answers no value: what its write may raise fails the
-      // request.
-      published: [],
-      unpublished: raised,
-      unread: write?.unread ?? [],
-      raised
+      raised,
+      unread: write?.unread ?? []
     })
   }
-  build.options.operationErrorsReport?.(entries.map(({ raised: _raised, ...entry }) => entry))
+  build.options.operationErrorsReport?.(entries)
   if (verdicts !== undefined) {
     const raisedBy = new Map<string, { functions: string[]; tables: string[] }>()
     for (const entry of entries) {
-      for (const code of entry.raised) {
+      const codes =
+        entry.kind === 'function' ? [...entry.published, ...entry.unpublished] : entry.raised
+      for (const code of codes) {
         const holder = raisedBy.get(code) ?? { functions: [], tables: [] }
-        holder[entry.event === undefined ? 'functions' : 'tables'].push(entry.mutation)
+        holder[entry.kind === 'function' ? 'functions' : 'tables'].push(entry.mutation)
         raisedBy.set(code, holder)
       }
     }
